@@ -33,13 +33,14 @@ export function HarnessLoginDialog({ open, onOpenChange }: { open: boolean; onOp
         <DialogTitle>Harness login</DialogTitle>
         <DialogDescription>Connect your own provider accounts for each harness.</DialogDescription>
       </DialogHeader>
-      <section className="grid gap-3">
+      {status?.piEnabled && <section className="grid gap-3">
         <h3 className="flex items-center gap-2 font-medium"><img src={`${import.meta.env.BASE_URL}pi-logo.svg`} alt="" className="size-6 object-contain" />Pi Coding Agent</h3>
         {open && <><PiCodexLogin /><PiProfileSettings loginOnly /></>}
-      </section>
-      <section className="grid gap-2 border-t pt-3">
+      </section>}
+      {!status && <p className="text-sm text-muted-foreground">Checking available harnesses…</p>}
+      {status?.supported && <section className={`grid gap-2${status.piEnabled ? " border-t pt-3" : ""}`}>
         <h3 className="flex items-center gap-2 font-medium"><img src={`${import.meta.env.BASE_URL}claude-logo.svg`} alt="" className="size-6 object-contain" />Claude Code</h3>
-        {!status ? <p className="text-sm text-muted-foreground">Checking Claude Code…</p> : !status.supported ? <p className="text-sm text-muted-foreground">Claude Code is not configured on this server.</p> : pending ? <>
+        {pending ? <>
           {status.url ? <>
             <a href={status.url} target="_blank" rel="noopener noreferrer" className="text-sm underline">Open Claude sign-in ↗</a>
             <form className="grid gap-2" onSubmit={e => { e.preventDefault(); void perform(async () => { await api.finishClaudeLogin(code.trim()); setSubmitted(true); setCode("") }) }}>
@@ -53,7 +54,7 @@ export function HarnessLoginDialog({ open, onOpenChange }: { open: boolean; onOp
           <p className="text-sm text-muted-foreground">{status.connected ? "Your Claude subscription is connected." : submitted ? "Sign-in did not complete. Try again with a Pro or Max subscription." : "Sign in with your own Claude Pro or Max subscription."}</p>
           <Button disabled={busy} onClick={() => { setSubmitted(false); void perform(api.startClaudeLogin) }}>{status.connected ? "Reconnect Claude Code" : "Sign in to Claude Code"}</Button>
         </>}
-      </section>
+      </section>}
     </DialogContent>
   </Dialog>
 }

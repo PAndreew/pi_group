@@ -40,7 +40,7 @@ export function claudeLoginRoutes(requireAuth: import("express").RequestHandler)
 	router.get("/auth/claude", async (req, res) => {
 		const id = req.user!.id;
 		const flow = flows.get(id);
-		res.json({ supported, pending: Boolean(flow), url: flow?.url, connected: supported && !flow && await claudeConnected(claudeBinary, claudeAccountEnv(id), claudeAccountDir(id)) });
+		res.json({ supported, piEnabled: config.piEnabled, pending: Boolean(flow), url: flow?.url, connected: supported && !flow && await claudeConnected(claudeBinary, claudeAccountEnv(id), claudeAccountDir(id)) });
 	});
 	router.post("/auth/claude", async (req, res) => {
 		if (!supported) throw new HttpError(503, "Claude Code is not configured on this server");

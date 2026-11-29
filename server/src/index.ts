@@ -37,7 +37,7 @@ loadStore();
 expireInteractions();
 ensureAdmin();
 
-const adapters: HarnessAdapter[] = [new PiRpcAdapter(), new PiDurableAdapter((key) => contextPolicyOf(store.session(key)), (key, args) => projectMemoryTool(store.session(key), args), watchTool, (key, args) => { try { return projectMemoryUpdate(store.session(key), memoryUpdateSchema.parse(args)); } catch (error) { return `Not changed: ${(error as Error).message}`; } })];
+const adapters: HarnessAdapter[] = config.piEnabled ? [new PiRpcAdapter(), new PiDurableAdapter((key) => contextPolicyOf(store.session(key)), (key, args) => projectMemoryTool(store.session(key), args), watchTool, (key, args) => { try { return projectMemoryUpdate(store.session(key), memoryUpdateSchema.parse(args)); } catch (error) { return `Not changed: ${(error as Error).message}`; } })] : [];
 
 if (claudeBinary) adapters.push(new ClaudeCodeAdapter());
 

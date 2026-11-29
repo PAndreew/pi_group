@@ -41,6 +41,7 @@ export const config = {
 	get fsRoot() { return currentTenant()?.root ?? path.resolve(env("FS_ROOT", os.homedir())); },
 	/** pi executable. A path ending in .js is run with the current node binary. */
 	piBin: env("PI_BIN", "pi"),
+	piEnabled: bool("BEEZY_PI_ENABLED", true),
 	piAgentDir,
 	piSessionsDir: path.resolve(env("PI_SESSIONS_DIR", path.join(piAgentDir, "sessions"))),
 	/** Idle pi processes (not running, no viewers, not pinned) are stopped after this many minutes. */

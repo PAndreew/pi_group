@@ -1,0 +1,38 @@
+name: beezy
+services:
+  beezy:
+    image: beezy-local:latest
+    build:
+      context: ../..
+      dockerfile: deploy/container/Dockerfile
+      args:
+        INSTALL_PI: ${INSTALL_PI:-1}
+        INSTALL_CLAUDE: ${INSTALL_CLAUDE:-1}
+        PACK_OFFICE: ${PACK_OFFICE:-1}
+        PACK_TYPESCRIPT: ${PACK_TYPESCRIPT:-0}
+        PACK_SCIPY: ${PACK_SCIPY:-0}
+        PACK_CHROMIUM: ${PACK_CHROMIUM:-0}
+        PACK_BLENDER: ${PACK_BLENDER:-0}
+    ports:
+      - '127.0.0.1:${BEEZY_PORT:-8787}:8787'
+    volumes:
+      - state:/data
+      - workspace:/workspace
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: 4g
+    pids_limit: 512
+    cpus: 2
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+volumes:
+  state:
+  workspace:

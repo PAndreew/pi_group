@@ -9,6 +9,8 @@ data/
 .runtime/
 workspace/
 uploads/
+/deploy/container/.bundle.env
+/deploy/container/.bundle.*
 # Legacy browser model assets; native models/runtime live outside this repository.
 web/public/lipread/
 # Python runtime/test artifacts
