@@ -6,6 +6,7 @@ import { z } from "zod";
 import { requireAuth } from "./auth.js";
 import { config } from "./config.js";
 import { HttpError, resolveSafe, toRel } from "./files.js";
+import { CLAUDE_CODE } from "./harness/claude-code.js";
 import { contentText, replaceText } from "./harness/live-base.js";
 import type { AgentMessage, PromptInput } from "./harness/types.js";
 import { platform, type SqlDatabase } from "./ports/index.js";
@@ -368,18 +369,20 @@ export function mountChats(router: Router, deps: ChatDeps) {
 	router.post("/chats", async (req, res) => {
 		const user = req.user!;
 		const body = z
-			.object({ ...configSchema.shape, text: z.string().trim().min(1).max(50_000), pi: z.boolean().default(false), userIds: z.array(z.string()).max(50).default([]), folder: z.string().max(4000).optional(), projectId: z.string().optional() })
+			.object({ ...configSchema.shape, text: z.string().trim().min(1).max(50_000), pi: z.boolean().default(false), userIds: z.array(z.string()).max(50).default([]), folder: z.string().max(4000).optional(), projectId: z.string().optional(), harness: z.string().max(40).optional() })
 			.parse(req.body);
 		const projectId = checkProject(body.projectId, req.user!);
 		const project = projectId ? tenantProjects().find((p) => p.id === projectId) : undefined;
 		if (body.userIds.some(id => !isTenantMember(id))) throw new HttpError(400, "Cannot add members from another tenant");
 		const others = [...new Set(body.userIds)].filter((id) => id !== user.id && store.userById(id));
 		if (!body.pi && others.length === 0) throw new HttpError(400, "Mention @pi or at least one person");
+		// The runtime picked under the message box applies to a solo session; group chats keep the default (Claude Code is private).
+		if (body.harness === CLAUDE_CODE && others.length > 0) throw new HttpError(400, "Claude Code sessions are private. Pick a pi model to include people.");
 		const cwd = body.folder ? resolveSafe(body.folder) : project && !project.general ? project.cwd : ensureChatFolder();
 		if (!statSync(cwd).isDirectory()) throw new HttpError(400, "Not a folder");
 
 		if (others.length === 0) {
-			const meta = await deps.createSession(user, { harness: await deps.harnessFor(user), cwd, model: body.model, thinkingLevel: body.thinkingLevel, projectId });
+			const meta = await deps.createSession(user, { harness: body.harness ?? await deps.harnessFor(user), cwd, model: body.model, thinkingLevel: body.thinkingLevel, projectId });
 			await deps.promptSession(meta, user, { text: body.text });
 			return void res.json({ session: meta.key });
 		}

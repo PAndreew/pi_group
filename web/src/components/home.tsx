@@ -100,7 +100,7 @@ export function Home({ selectSessions, creatingSession }: { selectSessions?: boo
           selfId={user?.id}
           attachmentsReady={attachments.length > 0}
           controls={
-            <ComposerControls draft={composerConfig} onDraftChange={setComposerConfig} disabled={busy || creatingSession} onCamera={(files) => void attach(files)} onAttach={() => fileInput.current?.click()}
+            <ComposerControls runtimes draft={composerConfig} onDraftChange={setComposerConfig} disabled={busy || creatingSession} onCamera={(files) => void attach(files)} onAttach={() => fileInput.current?.click()}
               browser={{ live: false, shown: false, toggle: () => nav.newSession(folder, { ...composerConfig, browser: true }) }} />
           }
           onFiles={(files) => void attach(files)}

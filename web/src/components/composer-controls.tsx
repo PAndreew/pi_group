@@ -1,14 +1,14 @@
 import { useLocale } from "@/lib/i18n"
-import { Camera, Globe, Paperclip } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { Camera, Check, Globe, Paperclip } from "lucide-react"
+import { Fragment, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { toast } from "sonner"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { useAuth } from "@/hooks/use-auth"
 import { useSessionStream } from "@/hooks/use-session-stream"
 import { api, type ModelInfo } from "@/lib/api"
 
-export interface ComposerConfig { model?: { provider: string; id: string }; thinkingLevel?: string }
+export interface ComposerConfig { harness?: string; model?: { provider: string; id: string }; thinkingLevel?: string }
 
 /** The session's shared browser: whether it runs, whether its panel shows, and showing or hiding it. */
 export interface BrowserToggle { live: boolean; shown: boolean; toggle: () => void }
@@ -20,35 +20,45 @@ const HARNESS_LOGO: Record<string, { src: string; label: string }> = {
   "claude-code": { src: "claude-logo.svg", label: "Claude Code" },
 }
 
+/** The runtime last picked under the home message box, until the saved defaults change. */
+const RUNTIME_KEY = "pi-group:runtime"
+
 const iconButton = "composer-icon grid size-10 shrink-0 place-items-center rounded hover:bg-accent disabled:opacity-50 lg:size-8 [&_svg]:size-[22px] lg:[&_svg]:size-[18px]"
 
 /**
  * The message box's buttons after the mention picker: attach, shared browser, camera, and the model
  * below the box. A model switch affects only the linked session, never creation defaults; the
- * reasoning level is set in Settings.
+ * reasoning level is set in Settings. With `runtimes` (home), the model list covers every available
+ * runtime, grouped under its logo, and picking one sets the runtime of the next session.
  */
-export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disabled, agentEnabled = true, draft, onDraftChange }: { agentEnabled?: boolean; sessionKey?: string; draft?: ComposerConfig; onDraftChange?: (config: ComposerConfig) => void; onCamera: (files: File[]) => void; onAttach?: () => void; browser?: BrowserToggle; disabled?: boolean }) {
+export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disabled, agentEnabled = true, draft, onDraftChange, runtimes }: { agentEnabled?: boolean; sessionKey?: string; draft?: ComposerConfig; onDraftChange?: (config: ComposerConfig) => void; onCamera: (files: File[]) => void; onAttach?: () => void; browser?: BrowserToggle; disabled?: boolean; runtimes?: boolean }) {
   const { t: tr } = useLocale()
   const { user } = useAuth()
   const { state: liveState } = useSessionStream(sessionKey)
   const state = sessionKey ? liveState : draft
   const [harness, setHarness] = useState<string>()
   const [sessionHarness, setSessionHarness] = useState<string>()
-  useEffect(() => {
-    if (sessionKey) return
-    void api.harnesses().then(({ harnesses }) => {
-      setHarness(harnesses.find((h) => h.ok && h.id === user?.sessionDefaults?.harness)?.id ?? harnesses.find((h) => h.ok)?.id)
-    }, (error) => toast.error(`Cannot load providers: ${error.message}`))
-  }, [sessionKey, user?.sessionDefaults?.harness])
-  const [models, setModels] = useState<ModelInfo[]>([])
+  const [available, setAvailable] = useState<string[]>([])
   // New settings start the draft over, so it picks up the saved runtime, model and reasoning.
   const savedDefaults = JSON.stringify(user?.sessionDefaults ?? null)
   const lastDefaults = useRef(savedDefaults)
   useEffect(() => {
     if (lastDefaults.current === savedDefaults) return
     lastDefaults.current = savedDefaults
+    localStorage.removeItem(RUNTIME_KEY)
     if (!sessionKey) onDraftChange?.({})
   }, [savedDefaults, sessionKey, onDraftChange])
+  useEffect(() => {
+    if (sessionKey) return
+    void api.harnesses().then(({ harnesses }) => {
+      const ok = harnesses.filter((h) => h.ok).map((h) => h.id)
+      setAvailable(ok)
+      const remembered = runtimes ? localStorage.getItem(RUNTIME_KEY) : null
+      setHarness([remembered, user?.sessionDefaults?.harness].find((id) => id && ok.includes(id)) ?? ok[0])
+    }, (error) => toast.error(`Cannot load providers: ${error.message}`))
+  }, [sessionKey, savedDefaults, runtimes, user?.sessionDefaults?.harness])
+  const [sessionModels, setSessionModels] = useState<ModelInfo[]>([])
+  const [modelsBy, setModelsBy] = useState<Record<string, ModelInfo[]>>({})
   const [busy, setBusy] = useState(false)
   const camera = useRef<HTMLInputElement>(null)
   const anchor = useRef<HTMLSpanElement>(null)
@@ -57,20 +67,35 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
     setModelTarget(anchor.current?.closest('[data-composer-box]')?.parentElement?.querySelector('[data-model-picker]') ?? null)
   }, [])
   useEffect(() => {
-    setModels([])
+    setSessionModels([])
     setSessionHarness(undefined)
-    if (!sessionKey && !harness) return
+    if (!sessionKey) return
     let alive = true
-    void (sessionKey ? api.session(sessionKey).then(({ session }) => { if (alive) setSessionHarness(session.harness); return api.models(session.harness) }) : api.models(harness!)).then(({ models }) => { if (alive) setModels(models) }, (error) => { if (alive) toast.error(`Cannot load models: ${error.message}`) })
+    void api.session(sessionKey).then(({ session }) => { if (alive) setSessionHarness(session.harness); return api.models(session.harness) })
+      .then(({ models }) => { if (alive) setSessionModels(models) }, (error) => { if (alive) toast.error(`Cannot load models: ${error.message}`) })
     return () => { alive = false }
-  }, [sessionKey, harness])
+  }, [sessionKey])
+  // Without a session: the models of every runtime offered (home) or of the one in use.
+  const loading = sessionKey ? "" : (runtimes ? available : harness ? [harness] : []).join(",")
   useEffect(() => {
-    if (sessionKey || !models.length || draft?.model || !onDraftChange) return
+    if (!loading) return
+    let alive = true
+    void Promise.all(loading.split(",").map((id) => api.models(id).then(({ models }) => [id, models] as const, (error) => {
+      toast.error(`Cannot load models: ${error.message}`)
+      return [id, [] as ModelInfo[]] as const
+    }))).then((entries) => { if (alive) setModelsBy(Object.fromEntries(entries)) })
+    return () => { alive = false }
+  }, [loading])
+  const models = sessionKey ? sessionModels : modelsBy[harness ?? ""] ?? []
+  useEffect(() => {
+    if (sessionKey || !onDraftChange || !harness || !(harness in modelsBy)) return
+    if (draft?.harness === harness && (draft.model || !models.length)) return
+    if (!models.length) return void onDraftChange({ harness })
     const saved = user?.sessionDefaults?.harness === harness ? user?.sessionDefaults : undefined
     const selected = models.find((m) => m.id === saved?.model.id && m.provider === saved?.model.provider) ?? models[0]
     const levels = selected.thinkingLevels ?? ["off"]
-    onDraftChange({ model: { provider: selected.provider, id: selected.id }, thinkingLevel: levels.includes(saved?.thinkingLevel ?? "") ? saved!.thinkingLevel : levels[0] })
-  }, [models, sessionKey, draft, onDraftChange, harness, user])
+    onDraftChange({ harness, model: { provider: selected.provider, id: selected.id }, thinkingLevel: levels.includes(saved?.thinkingLevel ?? "") ? saved!.thinkingLevel : levels[0] })
+  }, [models, modelsBy, sessionKey, draft, onDraftChange, harness, user])
   const model = models.find((m) => m.id === state?.model?.id && m.provider === state?.model?.provider)
   const level = state?.thinkingLevel ?? "off"
   const logo = HARNESS_LOGO[(sessionKey ? sessionHarness : harness) ?? ""]
@@ -78,6 +103,15 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
   const modelLabel = model?.name ?? state?.model?.id ?? (logo && !models.length ? logo.label : undefined)
   // An existing agent session can always be reconfigured.
   const locked = !agentEnabled && !sessionKey
+  /** Home: the runtime (and model) of the next session; Claude Code has no models to pick. */
+  const pick = (id: string, m?: ModelInfo) => {
+    setHarness(id)
+    if (runtimes) localStorage.setItem(RUNTIME_KEY, id)
+    if (!m) return onDraftChange?.({ harness: id })
+    const supported = m.thinkingLevels ?? ["off"]
+    onDraftChange?.({ harness: id, model: { provider: m.provider, id: m.id }, thinkingLevel: supported.includes(level) ? level : supported[0] })
+  }
+  const runtimeIcon = (id: string) => HARNESS_LOGO[id] && <img src={`${import.meta.env.BASE_URL}${HARNESS_LOGO[id].src}`} alt="" className="size-3.5 shrink-0 object-contain" />
   const change = async (action: () => Promise<unknown>) => {
     setBusy(true)
     try { await action() } catch (error) { toast.error((error as Error).message) } finally { setBusy(false) }
@@ -86,17 +120,33 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
     <span ref={anchor} className="hidden" />
     {modelTarget && createPortal(<DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={tr("ui.current-session-model-f555c9")} title={logo ? tr("composer.runtime", { name: logo.label }) : undefined} className="inline-flex max-w-full items-center gap-1.5 px-2 py-1 text-xs text-foreground hover:text-foreground disabled:opacity-75" disabled={disabled || locked || busy || !models.length}>
+        <button type="button" aria-label={tr("ui.current-session-model-f555c9")} title={logo ? tr("composer.runtime", { name: logo.label }) : undefined} className="inline-flex max-w-full items-center gap-1.5 px-2 py-1 text-xs text-foreground hover:text-foreground disabled:opacity-75" disabled={disabled || locked || busy || (runtimes ? !available.length : !models.length)}>
           {logo && <img src={`${import.meta.env.BASE_URL}${logo.src}`} alt={logo.label} className="size-3.5 shrink-0 object-contain" />}
           <span className="truncate">{modelLabel ?? "Model"}</span>
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="center" className="max-h-72 max-w-[90vw] overflow-y-auto">
-        {models.map((m) => <DropdownMenuItem key={`${m.provider}/${m.id}`} className="whitespace-normal [overflow-wrap:anywhere]" onSelect={() => {
+      <DropdownMenuContent side="top" align="center" className={`${runtimes ? "max-h-[min(70dvh,32rem)]" : "max-h-72"} max-w-[90vw] overflow-y-auto`}>
+        {runtimes && !sessionKey ? available.map((id, index) => {
+          const list = modelsBy[id] ?? []
+          const label = HARNESS_LOGO[id]?.label ?? id
+          return <Fragment key={id}>
+            {index > 0 && <DropdownMenuSeparator />}
+            {list.length > 0 ? <>
+              <DropdownMenuLabel className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">{runtimeIcon(id)}{label}</DropdownMenuLabel>
+              {list.map((m) => <DropdownMenuItem key={`${m.provider}/${m.id}`} className="whitespace-normal pl-7 [overflow-wrap:anywhere]" onSelect={() => pick(id, m)}>
+                <span className="flex-1">{m.name}</span>
+                {harness === id && state?.model?.provider === m.provider && state?.model?.id === m.id && <Check className="size-3.5" />}
+              </DropdownMenuItem>)}
+            </> : <DropdownMenuItem onSelect={() => pick(id)}>
+              {runtimeIcon(id)}<span className="flex-1">{label}</span>
+              {harness === id && <Check className="size-3.5" />}
+            </DropdownMenuItem>}
+          </Fragment>
+        }) : models.map((m) => <DropdownMenuItem key={`${m.provider}/${m.id}`} className="whitespace-normal [overflow-wrap:anywhere]" onSelect={() => {
           if (sessionKey) void change(() => api.setModel(sessionKey, m.provider, m.id))
           else {
             const supported = m.thinkingLevels ?? ["off"]
-            onDraftChange?.({ model: { provider: m.provider, id: m.id }, thinkingLevel: supported.includes(level) ? level : supported[0] })
+            onDraftChange?.({ harness, model: { provider: m.provider, id: m.id }, thinkingLevel: supported.includes(level) ? level : supported[0] })
           }
         }}>{m.name}</DropdownMenuItem>)}
       </DropdownMenuContent>

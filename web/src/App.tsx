@@ -279,7 +279,7 @@ function Workspace() {
     setNewSession(undefined)
     setCreating(true)
     api
-      .createSession({ harness: user.sessionDefaults.harness, path: folder, projectId: project?.id, model: options?.model, thinkingLevel: options?.thinkingLevel })
+      .createSession({ harness: options?.harness ?? user.sessionDefaults.harness, path: folder, projectId: project?.id, model: options?.model, thinkingLevel: options?.thinkingLevel })
       .then(({ session }) => go({ session: session.key, folder }, options?.browser), (error) => toast.error(error.message))
       .finally(() => setCreating(false))
   }, [newSession, user, creating, project])
