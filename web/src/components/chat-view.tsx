@@ -331,7 +331,7 @@ export function ChatView({ chatId }: { chatId: string }) {
 
       <div ref={scroller} onScroll={jumper.onScroll} className="chat-scroll-fade min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3">
         {!messages && <Loader2 className="mx-auto mt-6 size-4 animate-spin text-muted-foreground" />}
-        <div className="mx-auto grid max-w-3xl gap-2">
+        <div className="mx-auto grid max-w-3xl grid-cols-1 gap-2">
           {messages?.map((m, i) => {
             const sourceId = `chat-${chatId}-${m.id}`
             const author = (m.message.author as { username?: string } | undefined)?.username ?? "Unknown author"

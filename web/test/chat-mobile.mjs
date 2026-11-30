@@ -13,10 +13,12 @@ try {
   const messages = Array.from({ length: 60 }, (_, i) => ({ id: i + 1, chatId: 'test', createdAt: new Date(1700000000000 + i * 1000).toISOString(), status: i % 2 ? 'done' : undefined, message: { role: i % 2 ? 'assistant' : 'user', author: user, content: [{ type: 'text', text: i % 2 ? `Assistant answer ${i}: @someone mentioned in history` : `User message ${i}` }] } }))
   const columns = Array.from({ length: 8 }, (_, i) => `Column ${i + 1}`)
   const table = `| ${columns.join(' | ')} |\n| ${columns.map(() => '---').join(' | ')} |\n| ${columns.map(() => 'long_token_'.repeat(20)).join(' | ')} |`
-  const wideAnswer = `${table}\n\n${'unbroken'.repeat(100)}\n\n\`\`\`text\n${'long code line '.repeat(70)}\n\`\`\``
+  const wideAnswer = `${table}\n\n${'unbroken'.repeat(100)}\n\n\`\`\`text\n${'long code line '.repeat(70)}\n\`\`\`\n\nInline math: $\\text{${'wide'.repeat(70)}}$`
   messages[57].message.content[0].text = wideAnswer
   messages[56].message.content[0].text = 'Shared from Another chat:\n\n' + wideAnswer
   messages[54].message.content[0].text = 'long_human_message_'.repeat(120)
+  const longUrl = `https://example.com/${'a'.repeat(180)}`
+  messages[52].message.content[0].text = longUrl
   const waiting = { ...messages[59], id: 61, status: 'working', sessionKey: 'pending-chat', message: { role: 'assistant', content: [], timestamp: 1700000100000 } }
   messages.push(waiting)
   // Keep the real SSE state reducer but inject later events without waiting for a reconnect.
@@ -63,6 +65,12 @@ try {
         chatFits: scroll.scrollWidth <= scroll.clientWidth + 1,
       }
     })), Array.from({ length: expectedTables }, () => ({ tableScrolls: true, bubbleFits: true, chatFits: true })))
+    const inlineMath = page.locator('.chat-scroll-fade .prose-pi p > .katex')
+    assert.equal(await inlineMath.count(), expectedTables)
+    assert.ok(await inlineMath.evaluateAll(elements => elements.every(el => {
+      const wrapper = el.parentElement
+      return el.scrollWidth > el.clientWidth && wrapper.scrollWidth <= wrapper.clientWidth + 1
+    })), 'inline math stays inside the message paragraph')
   }
   let sent, started
   await page.route('**/api/**', async route => {
@@ -138,6 +146,12 @@ try {
   for (const width of [320, 390, 1024, 390]) {
     await page.setViewportSize({ width, height: 844 })
     await checkMessageOverflow(2)
+    const link = page.getByRole('link', { name: longUrl, exact: true })
+    assert.ok(await link.evaluate(el => {
+      const bubble = el.closest('.human-bubble')
+      const chat = bubble.closest('.chat-scroll-fade')
+      return bubble.scrollWidth <= bubble.clientWidth + 1 && chat.scrollWidth <= chat.clientWidth + 1
+    }), 'a long link wraps without widening the bubble or chat')
   }
   async function checkBusyBee(key, streamedText) {
     const buzz = page.getByRole('status', { name: 'Beezy is working' })
@@ -264,6 +278,8 @@ try {
   const hungarianJobs = page.getByRole('dialog', { name: 'Ütemezett feladatok' })
   await hungarianJobs.getByText('Ütemezés', { exact: true }).waitFor()
   await hungarianJobs.getByRole('button', { name: 'Bezárás' }).tap()
+  await hungarianJobs.waitFor({ state: 'hidden' })
+  if (!await menu.isVisible()) await page.getByRole('button', { name: 'Menü megnyitása' }).tap()
   await menu.getByRole('button', { name: 'Továbbiak' }).tap()
   await page.getByRole('menuitem', { name: 'Modellbeállítások' }).focus()
   await page.keyboard.press('Enter')

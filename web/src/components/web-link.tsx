@@ -11,7 +11,7 @@ export function WebLink({ href, children, className, ...props }: ComponentProps<
   const { t: tr } = useLocale()
   return (
     <span className="inline items-baseline">
-      <a {...props} href={href} target="_blank" rel="noreferrer noopener" className={cn("break-words", className)}>
+      <a {...props} href={href} target="_blank" rel="noreferrer noopener" className={cn("wrap-anywhere", className)}>
         <SiteIcon href={href} className="mr-1" />
         {children}
       </a>
