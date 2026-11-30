@@ -99,11 +99,11 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
   const model = models.find((m) => m.id === state?.model?.id && m.provider === state?.model?.provider)
   const level = state?.thinkingLevel ?? "off"
   const logo = HARNESS_LOGO[(sessionKey ? sessionHarness : harness) ?? ""]
-  // Claude Code has no model list: its model comes from the login or endpoint, so the runtime names it.
-  const modelLabel = model?.name ?? state?.model?.id ?? (logo && !models.length ? logo.label : undefined)
+  // Sessions from before a runtime had models (Claude Code) run its default: the runtime names it.
+  const modelLabel = model?.name ?? state?.model?.id ?? logo?.label
   // An existing agent session can always be reconfigured.
   const locked = !agentEnabled && !sessionKey
-  /** Home: the runtime (and model) of the next session; Claude Code has no models to pick. */
+  /** Home: the runtime (and model) of the next session; a runtime without models is picked as a whole. */
   const pick = (id: string, m?: ModelInfo) => {
     setHarness(id)
     if (runtimes) localStorage.setItem(RUNTIME_KEY, id)

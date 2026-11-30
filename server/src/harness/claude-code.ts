@@ -6,11 +6,11 @@ import { createInterface } from "node:readline";
 import { claudeAccountEnv, claudeBinary, claudeConnected } from "../claude-login.js";
 export { claudeEnv } from "../claude-login.js";
 import { config } from "../config.js";
-import { claudeEndpointEnv } from "../endpoints.js";
+import { claudeEndpointEnv, claudeModels } from "../endpoints.js";
 import { redactLive } from "../live-redaction.js";
 import { HttpError } from "../paths.js";
 import { contentText, LiveSessionBase } from "./live-base.js";
-import type { AgentMessage, HarnessAdapter, PermissionDecision, PermissionMode, PermissionState, PromptInput } from "./types.js";
+import type { AgentMessage, HarnessAdapter, ModelInfo, PermissionDecision, PermissionMode, PermissionState, PromptInput } from "./types.js";
 
 export const CLAUDE_CODE = "claude-code";
 /** Reading never asks; everything else follows the session's permission mode. */
@@ -23,10 +23,11 @@ const RETRY = "I switched you to manual mode. Retry the step that was blocked; I
  * Auto: Claude Code's own classifier decides, and whatever would need a person is refused and reported as a
  * permission denial. Manual: every permission prompt comes to Beezy over stdin and waits for the user.
  */
-export function claudeArgs(resume?: string, mode: PermissionMode = "auto") {
+export function claudeArgs(resume?: string, mode: PermissionMode = "auto", model?: string) {
 	return ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
 		"--strict-mcp-config", "--disable-slash-commands", "--tools", tools.join(","), "--allowedTools", readOnly.join(","),
 		...(mode === "manual" ? ["--permission-mode", "default", "--permission-prompt-tool", "stdio"] : ["--permission-mode", "auto"]),
+		...(model ? ["--model", model] : []),
 		...(resume ? ["--resume", resume] : [])];
 }
 
@@ -63,6 +64,8 @@ interface Transcript {
 	blocked?: { tool: string; detail: string };
 	/** "Approve for this session": the exact command for Bash, the whole tool otherwise. */
 	allow?: { tool: string; detail?: string }[];
+	/** The model picked for the session; the login's or endpoint's default when unset. */
+	claudeModel?: string;
 }
 
 class ClaudeSession extends LiveSessionBase {
@@ -74,6 +77,7 @@ class ClaudeSession extends LiveSessionBase {
 		this.state.messages = data.messages;
 		this.state.name = data.name;
 		this.state.permission = { mode: data.permissionMode ?? "auto", blocked: data.blocked };
+		this.state.model = data.claudeModel ? { provider: CLAUDE_CODE, id: data.claudeModel } : undefined;
 	}
 
 	private get mode(): PermissionMode {
@@ -169,7 +173,7 @@ class ClaudeSession extends LiveSessionBase {
 				failure = "Claude Code needs a Pro or Max subscription login or a custom endpoint. Open your avatar menu → Harness login.";
 				return;
 			}
-			const child = spawn(this.binary, claudeArgs(this.data.resume, mode), { cwd: this.cwd, env, stdio: "pipe" });
+			const child = spawn(this.binary, claudeArgs(this.data.resume, mode, this.data.claudeModel), { cwd: this.cwd, env, stdio: "pipe" });
 			const exit = new Promise<number | null>(resolve => {
 				child.once("error", () => { failure = "Could not start Claude Code."; });
 				child.once("close", resolve);
@@ -301,7 +305,14 @@ class ClaudeSession extends LiveSessionBase {
 	async abort() { this.stop?.(); await this.done; }
 	async close() { await this.abort(); this.markClosed(); }
 	async setName(name: string) { this.state.name = this.data.name = name; this.emitStatus(); }
-	async setModel() { throw new HttpError(400, "Claude Code uses the CLI's default model"); }
+	async setModel(provider: string, id: string) {
+		if (this.state.running) throw new HttpError(409, "Wait for Claude Code to finish or press Stop");
+		if (provider !== CLAUDE_CODE || !(await claudeModels(this.data.ownerId)).some((m) => m.id === id)) throw new HttpError(400, "This model is not available to your account");
+		this.data.claudeModel = id;
+		this.state.model = { provider, id };
+		await this.persist();
+		this.emitStatus();
+	}
 	async setThinkingLevel() { throw new HttpError(400, "Claude Code uses the CLI's default effort"); }
 	answerDialog() {}
 }
@@ -318,7 +329,10 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 		if (!path.isAbsolute(this.binary)) return { ok: false, reason: "Set BEEZY_CLAUDE_BINARY to the absolute CLI path" };
 		return fs.access(this.binary, constants.X_OK).then(() => ({ ok: true }), () => ({ ok: false, reason: "Claude binary is not executable" }));
 	}
-	async listModels() { return []; }
+	async listModels(_profile?: string, userId?: string): Promise<ModelInfo[]> {
+		if (!userId) return [];
+		return (await claudeModels(userId)).map((m) => ({ provider: CLAUDE_CODE, id: m.id, name: m.name, thinkingLevels: ["off"] }));
+	}
 	private dir(cwd: string) { return path.join(this.root, createHash("sha256").update(cwd).digest("hex")); }
 	private file(id: string, cwd: string) {
 		if (!uuid.test(id)) throw new HttpError(404, "Session not found");
@@ -336,7 +350,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 		const data = await this.transcript(id, cwd);
 		if (!data) return;
 		const permission: PermissionState = { mode: data.permissionMode ?? "auto", blocked: data.blocked };
-		return { ...data, permission };
+		return { ...data, permission, model: data.claudeModel ? { provider: CLAUDE_CODE, id: data.claudeModel } : undefined };
 	}
 	live(id: string) { return this.sessions.get(id); }
 	liveSessions() { return [...this.sessions.values()]; }
@@ -353,13 +367,16 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 		if (!data?.ownerId) throw new HttpError(404, "This Claude session has no personal login. Create a new session.");
 		return this.live(id) ?? this.attach(data);
 	}
-	async create(cwd: string, options: { name?: string; ownerId?: string }) {
+	async create(cwd: string, options: { name?: string; ownerId?: string; model?: { provider: string; id: string } }) {
 		if (!options.ownerId) throw new HttpError(403, "Claude Code requires a session owner");
 		const available = await this.available();
 		if (!available.ok) throw new HttpError(503, available.reason ?? "Claude Code unavailable");
 		if (!await claudeEndpointEnv(options.ownerId) && !await claudeConnected(this.binary, claudeAccountEnv(options.ownerId), cwd)) throw new HttpError(409, "Connect Claude Code or choose a custom endpoint in your avatar menu → Harness login first");
 		const now = new Date().toISOString();
-		const data: Transcript = { id: randomUUID(), ownerId: options.ownerId, cwd, name: options.name, createdAt: now, updatedAt: now, messages: [] };
+		const models = await claudeModels(options.ownerId);
+		const picked = options.model?.provider === CLAUDE_CODE ? options.model.id : undefined;
+		if (picked && !models.some((m) => m.id === picked)) throw new HttpError(400, "This model is not available to your account");
+		const data: Transcript = { id: randomUUID(), ownerId: options.ownerId, cwd, name: options.name, createdAt: now, updatedAt: now, messages: [], claudeModel: picked ?? models[0]?.id };
 		await fs.mkdir(this.dir(cwd), { recursive: true, mode: 0o700 });
 		await fs.writeFile(this.file(data.id, cwd), JSON.stringify(data), { mode: 0o600, flag: "wx" });
 		return this.attach(data);

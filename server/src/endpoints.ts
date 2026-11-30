@@ -146,6 +146,18 @@ export async function claudeEndpointEnv(userId: string): Promise<Record<string, 
 	};
 }
 
+/**
+ * Models Claude Code can run for a user: on the chosen endpoint its Claude Code model first, then the endpoint's
+ * other Anthropic models; on a subscription the CLI's own aliases.
+ */
+export async function claudeModels(userId: string): Promise<{ id: string; name: string }[]> {
+	const saved = await load(userId);
+	const endpoint = saved.endpoints.find((e) => e.id === saved.claude);
+	if (!endpoint?.anthropicUrl || !endpoint.claudeModel) return [{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }, { id: "haiku", name: "Haiku" }];
+	const ids = [...new Set([endpoint.claudeModel, ...endpoint.models.filter((m) => m.api === "anthropic").map((m) => m.id)])];
+	return ids.map((id) => ({ id, name: String(catalogModel(id, "anthropic")?.name ?? id) }));
+}
+
 const url = z.string().trim().url().max(500).refine((value) => {
 	const parsed = new URL(value);
 	return parsed.protocol === "https:" || (parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname));

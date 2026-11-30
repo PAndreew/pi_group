@@ -112,6 +112,12 @@ test("Claude auto mode reports blocks; manual mode asks, retries the block and r
 	try {
 		const live = await adapter.create(root, { ownerId: "alice" });
 		assert.deepEqual(live.state.permission, { mode: "auto", blocked: undefined });
+		// Without an endpoint the models are the CLI's aliases; a new session takes the first.
+		assert.deepEqual((await adapter.listModels(undefined, "alice")).map(m => m.id), ["opus", "sonnet", "haiku"]);
+		assert.deepEqual(live.state.model, { provider: "claude-code", id: "opus" });
+		await assert.rejects(live.setModel("claude-code", "gpt-5"), /not available/);
+		await live.setModel("claude-code", "sonnet");
+		assert.equal((await adapter.readSession(live.id, root))?.model?.id, "sonnet", "the model is saved");
 		let finished = done(live);
 		await live.prompt({ text: "run bash" });
 		await finished;
@@ -138,6 +144,7 @@ test("Claude auto mode reports blocks; manual mode asks, retries the block and r
 		const argv = (await fs.readFile(path.join(root, "argv.log"), "utf8")).trim().split("\n").map(line => JSON.parse(line) as string[]);
 		assert.deepEqual(argv.map(args => args[args.indexOf("--permission-mode") + 1]), ["auto", "default", "default"]);
 		assert.ok(argv.every(args => args.includes("--input-format") && !args.includes("--restricted")));
+		assert.ok(argv.every(args => args[args.indexOf("--model") + 1] === "sonnet"), "every run uses the picked model");
 		assert.ok(argv.slice(1).every(args => args.includes("--permission-prompt-tool")));
 
 		// Stopping while an approval waits denies it and ends the run.

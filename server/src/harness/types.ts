@@ -177,7 +177,8 @@ export interface HarnessAdapter {
 	readonly durable: boolean;
 	init(): Promise<void>;
 	available(): Promise<{ ok: boolean; reason?: string }>;
-	listModels(profile?: string): Promise<ModelInfo[]>;
+	/** `userId`: runtimes whose models depend on the user's own login or endpoint (Claude Code). */
+	listModels(profile?: string, userId?: string): Promise<ModelInfo[]>;
 	listSessions(cwd: string): Promise<SessionListing[]>;
 	/** Messages of a session that is not live, without starting anything. */
 	/** A stored session: its messages, name, and the model and thinking level it last used. */

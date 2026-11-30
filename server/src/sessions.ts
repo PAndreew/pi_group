@@ -359,6 +359,8 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 		const live = adapter.live(meta.id);
 		const previous = meta.name;
 		const state = live?.state ?? await adapter.readSession(meta.id, meta.cwd);
+		// Claude Code models are not pi models; title generation runs through pi.
+		if (meta.harness === CLAUDE_CODE) throw new HttpError(400, "Titles cannot be generated for Claude Code sessions; rename the session instead");
 		if (!state?.model) throw new HttpError(400, "Select a model before generating a title");
 		const text = firstPrompt?.text ?? state.messages.filter(m => m.role === "user" || m.role === "assistant").map(m => `${m.role}: ${messageText(m)}`).join("\n");
 		if (!text) throw new HttpError(400, "Session has no messages");
@@ -681,7 +683,7 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 	router.get("/harnesses/:id/models", async (req, res) => {
 		const id = String(req.params.id);
 		const adapter = adapterOf(id);
-		const models = await adapter.listModels(id === "pi" ? await piProfile(req.user!.id) : undefined);
+		const models = await adapter.listModels(id === "pi" ? await piProfile(req.user!.id) : undefined, req.user!.id);
 		const lithos = id === "pi" ? await lithosVaultProfile(req.user!.id) : undefined;
 		const extra = lithos ? await adapter.listModels(lithos) : [];
 		res.json({ models: [...models.filter(model => !extra.some(other => other.provider === model.provider && other.id === model.id)), ...extra] });
