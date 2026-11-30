@@ -180,7 +180,7 @@ function ShareProjectDialog({ project, onClose }: { project: Project; onClose: (
  */
 export function ProjectSwitcher({ className, onSelect, onSearch }: { className?: string; onSelect?: () => void; onSearch?: () => void }) {
   const { t: tr } = useLocale()
-  const { projects, active, setActive, reload } = useProjects()
+  const { projects, active, byRecency, setActive, reload } = useProjects()
   const [editing, setEditing] = useState<Project>()
   const [creating, setCreating] = useState(false)
   const [sharing, setSharing] = useState<Project>()
@@ -257,7 +257,7 @@ export function ProjectSwitcher({ className, onSelect, onSearch }: { className?:
             <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{tr("ui.projects-53e890")}</DropdownMenuLabel>
           </div>
           <div role="group" aria-label={tr("ui.projects-53e890")} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-            {projects.map((project) => (
+            {byRecency.map((project) => (
               <DropdownMenuItem key={project.id} onSelect={() => select(project)} title={`/${project.folder}`}>
                 {project.id === active?.id ? <Check /> : <Folder />}
                 <span className="truncate">{project.name}</span>

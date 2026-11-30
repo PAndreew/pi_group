@@ -9,6 +9,7 @@
   --radius: 0.625rem;
   --composer-background: #f3f6f7;
   --modal-list-card: #fff;
+  --message-card: #f3f3f3;
   --composer-foreground: #20282c;
   --composer-icon: #374151;
   --composer-placeholder: #64748b;
@@ -43,6 +44,8 @@
 .dark {
   --composer-background: #20282c;
   --modal-list-card: #000;
+  --message-card: #0e1d15;
+  --message-card-own: color-mix(in oklch, var(--message-card) 86%, #f59e0b);
   --composer-foreground: #fff;
   --composer-icon: #fff;
   --composer-placeholder: #cbd5e1;
@@ -75,6 +78,9 @@
 }
 
 @theme inline {
+  --spacing-avatar: 34px;
+  --spacing-avatar-sm: 26px;
+  --color-message-card: var(--message-card);
   /* Same stack as OpenBot: system UI font on Apple, Inter Variable elsewhere. */
   --font-sans: -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", "Noto Sans Arabic", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
@@ -271,12 +277,12 @@ html[data-editing] body { padding-bottom: 0; }
   .ascii-bee, .ascii-bee-wing-left::before, .ascii-bee-wing-right::before { animation: none; }
 }
 
-.agent-message { background-color: #f3f3f3; color: #20282c; border: none; }
+.agent-message { background-color: var(--message-card); color: #20282c; border: none; }
 .agent-message :is(.text-muted-foreground, .text-foreground) { color: inherit; }
 /* Dark mode: agent and human cards are a dark green with white text; the current user's own
    messages carry a very subtle amber tone. */
-.dark { --message-card: #0e1d15; --message-card-own: color-mix(in oklch, #0e1d15 86%, #f59e0b); }
-.dark :is(.agent-message, .human-bubble) { background-color: var(--message-card); color: #fff; }
+.dark :is(.agent-message, .human-bubble) { color: #fff; }
+.dark .human-bubble { background-color: var(--message-card); }
 .dark .human-bubble.own-bubble { background-color: var(--message-card-own); }
 .dark .human-bubble :is(.text-muted-foreground, .text-foreground) { color: inherit; }
 /* File-type icons have fixed colours, some of them dark: give them a light tile on the dark cards. */

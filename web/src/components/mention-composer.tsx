@@ -300,7 +300,7 @@ export function MentionComposer({
                 {s.kind === "person" && (
                   <>
                     <span className="scale-75">
-                      <AuthorAvatar id={s.person.id} name={s.person.username} />
+                      <AuthorAvatar small id={s.person.id} name={s.person.username} />
                     </span>
                     {s.person.username}
                   </>
@@ -399,7 +399,7 @@ export function MentionComposer({
 /** Beezy's avatar, beside people's. */
 export function PiAvatar({ small }: { small?: boolean }) {
   return (
-    <span className={cn("inline-flex shrink-0 items-center justify-center rounded-full p-[3px]", small ? "size-[26px]" : "size-[34px]")}>
+    <span className={cn("inline-flex shrink-0 items-center justify-center rounded-full bg-message-card p-1", small ? "size-avatar-sm" : "size-avatar")}>
       <img src={`${import.meta.env.BASE_URL}beezy-logo.svg`} alt="Beezy" title="Beezy" className="size-full object-contain" />
     </span>
   )

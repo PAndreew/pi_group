@@ -7,6 +7,8 @@ import { subscribeUserEvents } from "@/lib/user-stream"
 export interface Projects {
   projects: Project[]
   active?: Project
+  /** Active first, then recently opened projects, then the rest in their original order. */
+  byRecency: Project[]
   /** The two most recently opened projects, the active one included. */
   recent: Project[]
   setActive: (id: string) => void
@@ -40,7 +42,7 @@ export function ProjectsProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem(storageKey(), id)
     setActiveId(id)
     setRecentIds((ids) => {
-      const next = [id, ...ids.filter((other) => other !== id)].slice(0, 10)
+      const next = [id, ...ids.filter((other) => other !== id)]
       localStorage.setItem(recentKey(), JSON.stringify(next))
       return next
     })
@@ -51,10 +53,12 @@ export function ProjectsProvider({ children }: { children: React.ReactNode }) {
       const project = projects.find((p) => p.id === projectId)
       return project && !project.general ? project.folder : undefined
     }
-    const active = projects.find((p) => p.id === activeId) ?? projects.find((p) => p.general)
-    const byRecency = [...recentIds.map((id) => projects.find((p) => p.id === id)), ...projects].filter((p): p is Project => Boolean(p))
-    const recent = [...new Set([active, ...byRecency].filter((p): p is Project => Boolean(p)))].slice(0, 2)
-    return { projects, active, recent, setActive, moves, reload, uploadFolder }
+    const byId = new Map(projects.map((project) => [project.id, project]))
+    const active = (activeId === undefined ? undefined : byId.get(activeId)) ?? projects.find((p) => p.general)
+    const orderedIds = new Set([...(active ? [active.id] : []), ...recentIds, ...byId.keys()])
+    const byRecency = [...orderedIds].map((id) => byId.get(id)).filter((project): project is Project => project !== undefined)
+    const recent = byRecency.slice(0, 2)
+    return { projects, active, byRecency, recent, setActive, moves, reload, uploadFolder }
   }, [projects, activeId, recentIds, setActive, moves, reload])
   return <ProjectsContext.Provider value={value}>{children}</ProjectsContext.Provider>
 }

@@ -94,5 +94,21 @@ try {
   await dialog.waitFor({ state: 'hidden' })
   assert.deepEqual(deleted, [row.id, 'pi:second'])
   assert.equal(await actions.count(), 0)
-  console.log('PASS: project menu scrolling and search, palette shortcut, move, protected checkboxes, and confirmed batch deletion')
+
+  const switcher = (name) => page.getByRole('button', { name: `Switch project: ${name}`, exact: true })
+  await switcher('General').click()
+  await projectRows.getByRole('menuitem', { name: 'Other project', exact: true }).click()
+  await switcher('Other project').click()
+  await projectRows.getByRole('menuitem', { name: 'Extra project 3', exact: true }).click()
+  await switcher('Extra project 3').click()
+  await firstProject.click()
+  await switcher('General').click()
+  const expectedOrder = ['General', 'Extra project 3', 'Other project', 'Extra project 1']
+  const firstFourProjects = async () => (await projectRows.getByRole('menuitem').allTextContents()).slice(0, 4)
+  assert.deepEqual(await firstFourProjects(), expectedOrder)
+  await page.reload()
+  await switcher('General').click()
+  assert.deepEqual(await firstFourProjects(), expectedOrder)
+
+  console.log('PASS: project menu scrolling, recency and search, palette shortcut, move, protected checkboxes, and confirmed batch deletion')
 } finally { await browser.close() }

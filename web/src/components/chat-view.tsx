@@ -98,7 +98,7 @@ function HumanMessage({ m, own, folder }: { m: ChatMessage; own: boolean; folder
   const text = messageText(m.message.content)
   return (
     <div className="flex items-start gap-2">
-      {author ? <AuthorAvatar id={author.id} name={author.username} /> : <span className="size-8 shrink-0" />}
+      {author ? <AuthorAvatar id={author.id} name={author.username} /> : <span className="size-avatar shrink-0" />}
       <ReplyStack text={text} className="max-w-[85%]" header={<MessageHeader name={author?.username ?? tr("message.unknownAuthor")} at={m.createdAt} edited={Boolean(m.editedAt)} />}>
         {(body) => (
           <div className="min-w-0">
