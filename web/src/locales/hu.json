@@ -620,6 +620,7 @@
     "permission.autoMode": "Automatikus mód",
     "permission.modeTitle": "Engedélymód: automatikusan a Claude Code dönt és letiltja a kockázatos lépéseket; kézi módban téged kérdez",
     "permission.auto": "automatikus",
-    "permission.manual": "kézi"
+    "permission.manual": "kézi",
+    "composer.runtime": "A válaszokat ez adja: {name}"
   }
 }

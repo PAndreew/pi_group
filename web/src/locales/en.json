@@ -620,6 +620,7 @@
     "permission.autoMode": "Auto mode",
     "permission.modeTitle": "Permission mode: auto lets Claude Code decide and blocks risky steps; manual asks you",
     "permission.auto": "auto",
-    "permission.manual": "manual"
+    "permission.manual": "manual",
+    "composer.runtime": "Answers come from {name}"
   }
 }

@@ -13,6 +13,13 @@ export interface ComposerConfig { model?: { provider: string; id: string }; thin
 /** The session's shared browser: whether it runs, whether its panel shows, and showing or hiding it. */
 export interface BrowserToggle { live: boolean; shown: boolean; toggle: () => void }
 
+/** The runtime behind the answers, as a logo next to the model name. */
+const HARNESS_LOGO: Record<string, { src: string; label: string }> = {
+  pi: { src: "pi-logo.svg", label: "pi" },
+  "pi-durable": { src: "pi-logo.svg", label: "pi durable" },
+  "claude-code": { src: "claude-logo.svg", label: "Claude Code" },
+}
+
 const iconButton = "composer-icon grid size-10 shrink-0 place-items-center rounded hover:bg-accent disabled:opacity-50 lg:size-8 [&_svg]:size-[22px] lg:[&_svg]:size-[18px]"
 
 /**
@@ -26,6 +33,7 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
   const { state: liveState } = useSessionStream(sessionKey)
   const state = sessionKey ? liveState : draft
   const [harness, setHarness] = useState<string>()
+  const [sessionHarness, setSessionHarness] = useState<string>()
   useEffect(() => {
     if (sessionKey) return
     void api.harnesses().then(({ harnesses }) => {
@@ -50,9 +58,10 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
   }, [])
   useEffect(() => {
     setModels([])
+    setSessionHarness(undefined)
     if (!sessionKey && !harness) return
     let alive = true
-    void (sessionKey ? api.session(sessionKey).then(({ session }) => api.models(session.harness)) : api.models(harness!)).then(({ models }) => { if (alive) setModels(models) }, (error) => { if (alive) toast.error(`Cannot load models: ${error.message}`) })
+    void (sessionKey ? api.session(sessionKey).then(({ session }) => { if (alive) setSessionHarness(session.harness); return api.models(session.harness) }) : api.models(harness!)).then(({ models }) => { if (alive) setModels(models) }, (error) => { if (alive) toast.error(`Cannot load models: ${error.message}`) })
     return () => { alive = false }
   }, [sessionKey, harness])
   useEffect(() => {
@@ -64,7 +73,9 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
   }, [models, sessionKey, draft, onDraftChange, harness, user])
   const model = models.find((m) => m.id === state?.model?.id && m.provider === state?.model?.provider)
   const level = state?.thinkingLevel ?? "off"
-  const modelLabel = model?.name ?? state?.model?.id
+  const logo = HARNESS_LOGO[(sessionKey ? sessionHarness : harness) ?? ""]
+  // Claude Code has no model list: its model comes from the login or endpoint, so the runtime names it.
+  const modelLabel = model?.name ?? state?.model?.id ?? (logo && !models.length ? logo.label : undefined)
   // An existing agent session can always be reconfigured.
   const locked = !agentEnabled && !sessionKey
   const change = async (action: () => Promise<unknown>) => {
@@ -75,7 +86,10 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
     <span ref={anchor} className="hidden" />
     {modelTarget && createPortal(<DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={tr("ui.current-session-model-f555c9")} className="max-w-full truncate px-2 py-1 text-xs text-foreground hover:text-foreground disabled:opacity-75" disabled={disabled || locked || busy || !models.length}>{modelLabel ?? "Model"}</button>
+        <button type="button" aria-label={tr("ui.current-session-model-f555c9")} title={logo ? tr("composer.runtime", { name: logo.label }) : undefined} className="inline-flex max-w-full items-center gap-1.5 px-2 py-1 text-xs text-foreground hover:text-foreground disabled:opacity-75" disabled={disabled || locked || busy || !models.length}>
+          {logo && <img src={`${import.meta.env.BASE_URL}${logo.src}`} alt={logo.label} className="size-3.5 shrink-0 object-contain" />}
+          <span className="truncate">{modelLabel ?? "Model"}</span>
+        </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="center" className="max-h-72 max-w-[90vw] overflow-y-auto">
         {models.map((m) => <DropdownMenuItem key={`${m.provider}/${m.id}`} className="whitespace-normal [overflow-wrap:anywhere]" onSelect={() => {
