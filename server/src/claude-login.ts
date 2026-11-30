@@ -5,12 +5,16 @@ import { promisify } from "node:util";
 import { Router } from "express";
 import { z } from "zod";
 import { config } from "./config.js";
+import { claudeEndpointEnv } from "./endpoints.js";
 import { HttpError } from "./paths.js";
 
 export const claudeBinary = process.env.BEEZY_CLAUDE_BINARY ?? "";
 export const claudeAccountDir = (id: string) => path.join(config.dataDir, "claude-accounts", Buffer.from(id).toString("hex"));
 export function claudeEnv(env = process.env) {
-	return Object.fromEntries(["HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]
+	// Proxy and CA settings pass through: behind a corporate proxy the CLI reaches nothing without them.
+	// CLAUDE_CODE_SHELL lets hosts whose login profile breaks non-interactive login shells give the CLI another shell.
+	return Object.fromEntries(["HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+		"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "CLAUDE_CODE_SHELL"]
 		.flatMap(key => env[key] === undefined ? [] : [[key, env[key]]]));
 }
 export function claudeAccountEnv(id: string) {
@@ -40,7 +44,8 @@ export function claudeLoginRoutes(requireAuth: import("express").RequestHandler)
 	router.get("/auth/claude", async (req, res) => {
 		const id = req.user!.id;
 		const flow = flows.get(id);
-		res.json({ supported, piEnabled: config.piEnabled, pending: Boolean(flow), url: flow?.url, connected: supported && !flow && await claudeConnected(claudeBinary, claudeAccountEnv(id), claudeAccountDir(id)) });
+		const endpoint = Boolean(await claudeEndpointEnv(id));
+		res.json({ supported, piEnabled: config.piEnabled, pending: Boolean(flow), url: flow?.url, endpoint, connected: supported && !flow && (endpoint || await claudeConnected(claudeBinary, claudeAccountEnv(id), claudeAccountDir(id))) });
 	});
 	router.post("/auth/claude", async (req, res) => {
 		if (!supported) throw new HttpError(503, "Claude Code is not configured on this server");

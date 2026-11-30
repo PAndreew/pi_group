@@ -1,18 +1,25 @@
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
+import { CustomEndpoints } from "@/components/custom-endpoints"
 import { PiCodexLogin } from "@/components/pi-codex-login"
 import { PiProfileSettings } from "@/components/pi-profile-settings"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { api } from "@/lib/api"
+import { api, type CustomEndpoint } from "@/lib/api"
+import { useLocale } from "@/lib/i18n"
 
 export function HarnessLoginDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const [status, setStatus] = useState<Awaited<ReturnType<typeof api.claudeLogin>>>()
   const [code, setCode] = useState("")
   const [busy, setBusy] = useState(false)
   const [submitted, setSubmitted] = useState(false)
+  const [endpoints, setEndpoints] = useState<{ endpoints: CustomEndpoint[]; claude: string | null }>({ endpoints: [], claude: null })
+  const { t } = useLocale()
   const pending = status?.pending
+  const loadEndpoints = () => void api.endpoints().then(setEndpoints).catch(e => toast.error((e as Error).message))
+  useEffect(() => { if (open) loadEndpoints() }, [open])
+  const claudeEndpoints = endpoints.endpoints.filter(e => e.anthropicUrl && e.claudeModel)
   useEffect(() => {
     if (!open) return
     let cancelled = false
@@ -40,7 +47,14 @@ export function HarnessLoginDialog({ open, onOpenChange }: { open: boolean; onOp
       {!status && <p className="text-sm text-muted-foreground">Checking available harnesses…</p>}
       {status?.supported && <section className={`grid gap-2${status.piEnabled ? " border-t pt-3" : ""}`}>
         <h3 className="flex items-center gap-2 font-medium"><img src={`${import.meta.env.BASE_URL}claude-logo.svg`} alt="" className="size-6 object-contain" />Claude Code</h3>
-        {pending ? <>
+        {claudeEndpoints.length > 0 && <label className="grid gap-1 text-sm">{t("endpoints.claudeRunsOn")}
+          <select className="w-full min-w-0 rounded border bg-background p-2" value={endpoints.claude ?? ""} disabled={busy}
+            onChange={e => void perform(async () => { await api.setClaudeEndpoint(e.target.value || null); loadEndpoints() })}>
+            <option value="">{t("endpoints.claudeSubscription")}</option>
+            {claudeEndpoints.map(e => <option key={e.id} value={e.id}>{e.name} · {e.claudeModel}</option>)}
+          </select>
+        </label>}
+        {status.endpoint ? <p className="text-sm text-muted-foreground">{t("endpoints.claudeOnEndpoint")}</p> : pending ? <>
           {status.url ? <>
             <a href={status.url} target="_blank" rel="noopener noreferrer" className="text-sm underline">Open Claude sign-in ↗</a>
             <form className="grid gap-2" onSubmit={e => { e.preventDefault(); void perform(async () => { await api.finishClaudeLogin(code.trim()); setSubmitted(true); setCode("") }) }}>
@@ -55,6 +69,7 @@ export function HarnessLoginDialog({ open, onOpenChange }: { open: boolean; onOp
           <Button disabled={busy} onClick={() => { setSubmitted(false); void perform(api.startClaudeLogin) }}>{status.connected ? "Reconnect Claude Code" : "Sign in to Claude Code"}</Button>
         </>}
       </section>}
+      {(status?.piEnabled || status?.supported) && <CustomEndpoints endpoints={endpoints.endpoints} claude={endpoints.claude} onChange={() => { loadEndpoints(); void api.claudeLogin().then(setStatus).catch(() => {}) }} />}
     </DialogContent>
   </Dialog>
 }

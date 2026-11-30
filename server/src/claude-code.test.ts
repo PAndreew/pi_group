@@ -6,6 +6,50 @@ import { test } from "node:test";
 import { ClaudeCodeAdapter, claudeEnv } from "./harness/claude-code.js";
 import type { LiveSession } from "./harness/types.js";
 
+/** A stand-in for the claude CLI: stream-json in and out, permission prompts over stdin in manual mode. */
+const FAKE_CLAUDE = `#!${process.execPath}
+const write = x => console.log(JSON.stringify(x));
+const id = 'abcdef00-1234-4321-8888-0123456789ab';
+if (process.argv[2] === 'auth') {
+  const bad = require('node:fs').existsSync('no-login');
+  write({ loggedIn: true, authMethod: bad ? 'api_key' : 'claude.ai', subscriptionType: 'pro' });
+} else {
+  require('node:fs').appendFileSync('argv.log', JSON.stringify(process.argv.slice(2)) + '\\n');
+  const manual = process.argv.includes('--permission-prompt-tool');
+  const answers = new Map();
+  let started = false;
+  require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+    const message = JSON.parse(line);
+    if (message.type === 'control_response') return answers.get(message.response.request_id)?.(message.response.response);
+    if (!started) { started = true; run(message.message.content); }
+  });
+  async function run(input) {
+    write({type:'system', subtype:'init', session_id:id});
+    if (input === 'hang') { setInterval(() => {}, 500); return; }
+    if (/bash|Retry/.test(input)) {
+      const call = {command: /new/.test(input) ? 'touch y' : 'touch x'};
+      write({type:'assistant', uuid:'c' + Math.random(), message:{content:[{type:'tool_use', id:'bash1', name:'Bash', input:call}]}});
+      const answer = manual
+        ? await new Promise(resolve => { answers.set('req1', resolve); write({type:'control_request', request_id:'req1', request:{subtype:'can_use_tool', tool_name:'Bash', input:call, description:'Create x'}}); })
+        : { behavior: 'deny', message: 'needs approval' };
+      const allowed = answer.behavior === 'allow';
+      write({type:'user', message:{content:[{type:'tool_result', tool_use_id:'bash1', is_error:!allowed, content:allowed ? 'done' : answer.message}]}});
+      write({type:'assistant', uuid:'d' + Math.random(), message:{content:[{type:'text', text:allowed ? 'ran' : 'refused'}]}});
+      write({type:'result', subtype:'success', is_error:false, permission_denials: allowed ? [] : [{tool_name:'Bash', tool_use_id:'bash1', tool_input:call}]});
+      return;
+    }
+    const resumed = process.argv.includes('--resume') && process.argv.at(-1) === id;
+    write({type:'stream_event', event:{type:'content_block_delta', index:0, delta:{type:'thinking_delta', thinking:'Inspect the file'}}});
+    const call = {type:'assistant', uuid:'a', message:{content:[{type:'thinking', thinking:'Inspect the file'},{type:'tool_use', id:'read1', name:'Read', input:{file_path:'README.md'}}]}};
+    write({...call, parent_tool_use_id:'nested', uuid:'nested'});
+    write(call); write(call);
+    write({type:'user', message:{content:[{type:'tool_result', tool_use_id:'read1', content:'file contents'}]}});
+    write({type:'assistant', uuid:'b', message:{content:[{type:'text', text:resumed ? 'resumed' : input}]}});
+    write({type:'result', subtype:'success', is_error:false});
+  }
+}
+`;
+
 const done = (live: LiveSession) => new Promise<void>(resolve => {
 	const unsub = live.subscribe(event => {
 		if (event.type === "status" && !event.status.running) { unsub(); resolve(); }
@@ -15,29 +59,7 @@ const done = (live: LiveSession) => new Promise<void>(resolve => {
 test("Claude maps top-level tool and thinking events and resumes from disk", { timeout: 8000 }, async () => {
 	const root = await fs.mkdtemp(path.join(os.tmpdir(), "beezy-claude-"));
 	const binary = path.join(root, "claude");
-	await fs.writeFile(binary, `#!${process.execPath}
-const write = x => console.log(JSON.stringify(x));
-const id = 'abcdef00-1234-4321-8888-0123456789ab';
-if (process.argv[2] === 'auth') {
-  const bad = require('node:fs').existsSync('no-login');
-  write({ loggedIn: true, authMethod: bad ? 'api_key' : 'claude.ai', subscriptionType: 'pro' });
-} else {
-  let input = '';
-  process.stdin.on('data', data => input += data);
-  process.stdin.on('end', () => {
-    write({type:'system', subtype:'init', session_id:id});
-    if (input === 'hang') { setInterval(() => {}, 500); return; }
-    const resumed = process.argv.includes('--resume') && process.argv.at(-1) === id;
-    write({type:'stream_event', event:{type:'content_block_delta', index:0, delta:{type:'thinking_delta', thinking:'Inspect the file'}}});
-    const call = {type:'assistant', uuid:'a', message:{content:[{type:'thinking', thinking:'Inspect the file'},{type:'tool_use', id:'read1', name:'Read', input:{file_path:'README.md'}}]}};
-    write({...call, parent_tool_use_id:'nested', uuid:'nested'});
-    write(call); write(call);
-    write({type:'user', message:{content:[{type:'tool_result', tool_use_id:'read1', content:'file contents'}]}});
-    write({type:'assistant', uuid:'b', message:{content:[{type:'text', text:resumed ? 'resumed' : input}]}});
-    write({type:'result', subtype:'success', is_error:false});
-  });
-}
-`, { mode: 0o700 });
+	await fs.writeFile(binary, FAKE_CLAUDE, { mode: 0o700 });
 	const transcripts = path.join(root, "history");
 	const adapter = new ClaudeCodeAdapter(transcripts, binary);
 	const reopened = new ClaudeCodeAdapter(transcripts, binary);
@@ -76,6 +98,65 @@ if (process.argv[2] === 'auth') {
 	}
 });
 
-test("Claude child gets host login environment but not Beezy credentials", () => {
-	assert.deepEqual(claudeEnv({ HOME: "/home/beezy", ANTHROPIC_API_KEY: "key", CLAUDE_CODE_OAUTH_TOKEN: "token", ANTHROPIC_BASE_URL: "proxy" }), { HOME: "/home/beezy" });
+test("Claude auto mode reports blocks; manual mode asks, retries the block and remembers session approvals", { timeout: 10000 }, async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "beezy-claude-modes-"));
+	const binary = path.join(root, "claude");
+	await fs.writeFile(binary, FAKE_CLAUDE, { mode: 0o700 });
+	const adapter = new ClaudeCodeAdapter(path.join(root, "history"), binary);
+	const pending = (live: LiveSession) => new Promise<string>(resolve => {
+		const unsub = live.subscribe(event => {
+			const id = event.type === "status" ? event.status.permission?.pending?.id : undefined;
+			if (id) { unsub(); resolve(id); }
+		});
+	});
+	try {
+		const live = await adapter.create(root, { ownerId: "alice" });
+		assert.deepEqual(live.state.permission, { mode: "auto", blocked: undefined });
+		let finished = done(live);
+		await live.prompt({ text: "run bash" });
+		await finished;
+		assert.deepEqual(live.state.permission?.blocked, { tool: "Bash", detail: "touch x" });
+		assert.equal((await adapter.readSession(live.id, root))?.permission?.blocked?.detail, "touch x", "the block survives a reload");
+
+		// Manual mode: the blocked step is retried on its own, and the approval waits for the user.
+		const asked = pending(live);
+		await live.setPermissionMode!("manual");
+		finished = done(live);
+		assert.match(String(live.state.messages.at(-1)?.content && JSON.stringify(live.state.messages.at(-1)?.content)), /switched you to manual mode/);
+		const id = await asked;
+		assert.deepEqual(live.state.permission?.pending, { id, tool: "Bash", detail: "touch x", description: "Create x" });
+		live.answerPermission!(id, "allow-session");
+		await finished;
+		assert.deepEqual(live.state.permission, { mode: "manual", blocked: undefined, pending: undefined });
+		assert.deepEqual(live.state.messages.at(-1)?.content, [{ type: "text", text: "ran" }]);
+
+		// The same command is now allowed for the rest of the session without asking.
+		finished = done(live);
+		await live.prompt({ text: "run bash again" });
+		await finished;
+		assert.deepEqual(live.state.messages.at(-1)?.content, [{ type: "text", text: "ran" }]);
+		const argv = (await fs.readFile(path.join(root, "argv.log"), "utf8")).trim().split("\n").map(line => JSON.parse(line) as string[]);
+		assert.deepEqual(argv.map(args => args[args.indexOf("--permission-mode") + 1]), ["auto", "default", "default"]);
+		assert.ok(argv.every(args => args.includes("--input-format") && !args.includes("--restricted")));
+		assert.ok(argv.slice(1).every(args => args.includes("--permission-prompt-tool")));
+
+		// Stopping while an approval waits denies it and ends the run.
+		const waiting = pending(live);
+		await live.setPermissionMode!("manual");
+		finished = done(live);
+		const reopened = new ClaudeCodeAdapter(path.join(root, "history"), binary);
+		assert.equal((await reopened.readSession(live.id, root))?.permission?.mode, "manual", "the mode is saved");
+		await live.prompt({ text: "Retry something new" });
+		const stale = await waiting;
+		await live.abort();
+		await finished;
+		assert.throws(() => live.answerPermission!(stale, "allow"), /no longer pending/);
+	} finally {
+		await adapter.shutdown();
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
+
+test("Claude child gets host login and proxy environment but not Beezy credentials", () => {
+	assert.deepEqual(claudeEnv({ HOME: "/home/beezy", HTTPS_PROXY: "http://proxy:8080", CLAUDE_CODE_SHELL: "/opt/bash", ANTHROPIC_API_KEY: "key", CLAUDE_CODE_OAUTH_TOKEN: "token", ANTHROPIC_BASE_URL: "proxy" }), { HOME: "/home/beezy", HTTPS_PROXY: "http://proxy:8080", CLAUDE_CODE_SHELL: "/opt/bash" });
 });

@@ -92,6 +92,7 @@ async function handle(url: URL, method: string, body: Record<string, any>): Prom
     if (index > 0 && method === 'PATCH') { if (body.role) users[index].role = body.role; return json({ user: users[index] }) }
     if (index > 0 && method === 'DELETE') { users.splice(index, 1); return json({ ok: true }) }
   }
+  if (area === 'endpoints' && method === 'GET') return json({ endpoints: [], claude: null })
   if (area === 'tenants' && method === 'GET') return json({ active: 'demo', tenants: [{ id: 'demo', name: 'Demo workspace', canShare: false }] })
   if (area === 'harnesses') return json(id ? { models } : { harnesses: [{ id: 'pi', label: 'pi', ok: true, durable: false, description: 'pi coding agent' }] })
   if (area === 'projects' && method === 'GET') return json(action === 'links' ? { links: [] } : id === 'moves' ? { moves: [] } : { projects: [project] })

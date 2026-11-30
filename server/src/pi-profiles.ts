@@ -1,4 +1,4 @@
-import { readFile, mkdir, stat, writeFile, rename } from "node:fs/promises";
+import { readFile, mkdir, rm, stat, writeFile, rename } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { config } from "./config.js";
 import path from "node:path";
@@ -27,9 +27,37 @@ export async function canManagePiProfile(id: string) {
 }
 
 async function savePiCredential(id: string, provider: string, credential: object) {
-	const next = (pendingWrites.get(id) ?? Promise.resolve()).catch(() => {}).then(() => writePiCredential(id, provider, credential));
+	await queued(id, () => writePiCredential(id, provider, credential));
+}
+
+async function queued(id: string, write: () => Promise<void>) {
+	const next = (pendingWrites.get(id) ?? Promise.resolve()).catch(() => {}).then(write);
 	pendingWrites.set(id, next);
 	try { await next; } finally { if (pendingWrites.get(id) === next) pendingWrites.delete(id); }
+}
+
+/**
+ * The custom providers of a user's own endpoints, as the profile's models.json (Beezy owns that file).
+ * Writing providers creates the profile when there is none yet; clearing them removes the file, and the
+ * profile too when Beezy created it empty only for the endpoints.
+ */
+export async function savePiModels(id: string, providers: Record<string, object>) {
+	await queued(id, async () => {
+		const external = await piProfile(id);
+		if (external && external !== profileDir(id)) throw new HttpError(409, "This profile is managed by the server administrator");
+		const dir = profileDir(id);
+		const models = path.join(dir, "models.json");
+		if (!Object.keys(providers).length) {
+			await rm(models, { force: true });
+			if (external && (await readFile(authFile(id), "utf8").catch(() => "")).trim() === "{}") await rm(authFile(id), { force: true });
+			return;
+		}
+		await mkdir(dir, { recursive: true, mode: 0o700 });
+		if (!external) await writeFile(authFile(id), "{}", { mode: 0o600, flag: "wx" }).catch(error => { if (error.code !== "EEXIST") throw error; });
+		const temp = `${models}.${randomUUID()}.tmp`;
+		await writeFile(temp, JSON.stringify({ providers }, null, 2), { mode: 0o600, flag: "wx" });
+		await rename(temp, models);
+	});
 }
 
 async function writePiCredential(id: string, provider: string, credential: object) {

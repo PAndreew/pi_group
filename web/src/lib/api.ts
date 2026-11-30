@@ -147,7 +147,34 @@ export interface SessionState {
   live: boolean
   /** Prompts that will be deleted once the current run ends. */
   pendingDeletes?: { timestamp?: number; text: string }[]
+  /** Runtimes with permission modes (Claude Code). */
+  permission?: PermissionState
 }
+
+export type PermissionMode = "auto" | "manual"
+export type PermissionDecision = "allow" | "allow-session" | "deny"
+export interface PermissionState {
+  mode: PermissionMode
+  /** The last auto run had a tool call refused. */
+  blocked?: { tool: string; detail: string }
+  /** A tool call waiting for approval. */
+  pending?: { id: string; tool: string; detail: string; description?: string }
+}
+
+/** A user's own model endpoint (server/src/endpoints.ts). The token never comes back. */
+export interface CustomEndpoint {
+  id: string
+  name: string
+  anthropicUrl?: string
+  openaiUrl?: string
+  hasToken: boolean
+  headers: Record<string, string>
+  models: { id: string; api: "anthropic" | "openai" }[]
+  pi: boolean
+  claudeModel?: string
+  claudeFastModel?: string
+}
+export type CustomEndpointInput = Omit<CustomEndpoint, "id" | "hasToken"> & { token?: string }
 
 export interface RemoteMachine {
   id: string
@@ -539,7 +566,13 @@ export const api = {
   cancelWatch: (key: string, id: string) => request<{ watch: ProcessWatch }>("DELETE", `/api/sessions/${enc(key)}/watches/${enc(id)}`),
   interactions: (key: string) => request<{ interactions: Interaction[] }>("GET", `/api/sessions/${enc(key)}/interactions`),
   answerInteraction: (key: string, id: string, answer: { selected?: string[]; cancelled?: boolean }) => request<Interaction>("POST", `/api/sessions/${enc(key)}/interactions/${enc(id)}`, answer),
-  claudeLogin: () => request<{ supported: boolean; piEnabled: boolean; connected: boolean; pending: boolean; url?: string }>("GET", "/api/auth/claude"),
+  claudeLogin: () => request<{ supported: boolean; piEnabled: boolean; connected: boolean; pending: boolean; url?: string; endpoint: boolean }>("GET", "/api/auth/claude"),
+  endpoints: () => request<{ endpoints: CustomEndpoint[]; claude: string | null }>("GET", "/api/endpoints"),
+  createEndpoint: (endpoint: CustomEndpointInput) => request<{ endpoint: CustomEndpoint }>("POST", "/api/endpoints", endpoint),
+  updateEndpoint: (id: string, endpoint: CustomEndpointInput) => request<{ endpoint: CustomEndpoint }>("PUT", `/api/endpoints/${enc(id)}`, endpoint),
+  deleteEndpoint: (id: string) => request("DELETE", `/api/endpoints/${enc(id)}`),
+  testEndpoint: (id: string) => request<{ results: { api: "anthropic" | "openai"; ok: boolean; detail: string }[] }>("POST", `/api/endpoints/${enc(id)}/test`),
+  setClaudeEndpoint: (endpoint: string | null) => request("PUT", "/api/endpoints-claude", { endpoint }),
   startClaudeLogin: () => request("POST", "/api/auth/claude"),
   finishClaudeLogin: (code: string) => request("PUT", "/api/auth/claude", { code }),
   cancelClaudeLogin: () => request("DELETE", "/api/auth/claude"),
@@ -691,6 +724,8 @@ export const api = {
   rename: (key: string, name: string) => request("POST", `/api/sessions/${enc(key)}/name`, { name }),
   answerDialog: (key: string, answer: { id: string; value?: string; confirmed?: boolean; cancelled?: boolean }) =>
     request("POST", `/api/sessions/${enc(key)}/dialog`, answer),
+  setPermissionMode: (key: string, mode: PermissionMode) => request("POST", `/api/sessions/${enc(key)}/permission-mode`, { mode }),
+  answerPermission: (key: string, id: string, decision: PermissionDecision) => request("POST", `/api/sessions/${enc(key)}/permission/${enc(id)}`, { decision }),
   pin: (key: string, pinned: boolean) => request<{ session: SessionSummary }>("POST", `/api/sessions/${enc(key)}/pin`, { pinned }),
   stop: (key: string) => request("POST", `/api/sessions/${enc(key)}/stop`),
   addSessionParticipants: (key: string, userIds: string[]) =>

@@ -875,6 +875,7 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 				name: meta.name ?? stored?.name,
 				model: stored?.model,
 				thinkingLevel: stored?.thinkingLevel,
+				permission: stored?.permission,
 			};
 			send(res, { type: "state", state: hub.state(key, state) });
 		}
@@ -1021,6 +1022,26 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 		const body = z.object({ id: z.string(), value: z.string().optional(), confirmed: z.boolean().optional(), cancelled: z.boolean().optional() }).parse(req.body);
 		const { id, ...answer } = body;
 		adapter.live(meta.id)?.answerDialog(id, answer);
+		res.json({ ok: true });
+	});
+
+	/** Auto or manual permission mode (Claude Code). Switching to manual after a block retries the blocked step. */
+	router.post("/sessions/:key/permission-mode", async (req, res) => {
+		const { meta, adapter } = writable(req);
+		const { mode } = z.object({ mode: z.enum(["auto", "manual"]) }).parse(req.body);
+		const live = await adapter.open(meta.id, meta.cwd);
+		if (!live.setPermissionMode) throw new HttpError(400, "This runtime has no permission modes");
+		hub.attach(meta.key, live);
+		await live.setPermissionMode(mode);
+		res.json({ ok: true });
+	});
+
+	router.post("/sessions/:key/permission/:id", async (req, res) => {
+		const { meta, adapter } = writable(req);
+		const { decision } = z.object({ decision: z.enum(["allow", "allow-session", "deny"]) }).parse(req.body);
+		const live = adapter.live(meta.id);
+		if (!live?.answerPermission) throw new HttpError(409, "This approval is no longer pending");
+		live.answerPermission(req.params.id, decision);
 		res.json({ ok: true });
 	});
 

@@ -6,20 +6,34 @@ import { createInterface } from "node:readline";
 import { claudeAccountEnv, claudeBinary, claudeConnected } from "../claude-login.js";
 export { claudeEnv } from "../claude-login.js";
 import { config } from "../config.js";
+import { claudeEndpointEnv } from "../endpoints.js";
 import { redactLive } from "../live-redaction.js";
 import { HttpError } from "../paths.js";
 import { contentText, LiveSessionBase } from "./live-base.js";
-import type { AgentMessage, HarnessAdapter, PromptInput } from "./types.js";
+import type { AgentMessage, HarnessAdapter, PermissionDecision, PermissionMode, PermissionState, PromptInput } from "./types.js";
 
 export const CLAUDE_CODE = "claude-code";
-const tools = ["Read", "Glob", "Grep"];
+/** Reading never asks; everything else follows the session's permission mode. */
+const readOnly = ["Read", "Glob", "Grep"];
+const tools = [...readOnly, "Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "TodoWrite"];
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const RETRY = "I switched you to manual mode. Retry the step that was blocked; I will approve or deny it.";
 
-export function claudeArgs(resume?: string) {
-	return ["-p", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
-		"--restricted", "--strict-mcp-config", "--disable-slash-commands", "--permission-mode", "dontAsk",
-		"--tools", tools.join(","), "--allowedTools", tools.join(","),
+/**
+ * Auto: Claude Code's own classifier decides, and whatever would need a person is refused and reported as a
+ * permission denial. Manual: every permission prompt comes to Beezy over stdin and waits for the user.
+ */
+export function claudeArgs(resume?: string, mode: PermissionMode = "auto") {
+	return ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
+		"--strict-mcp-config", "--disable-slash-commands", "--tools", tools.join(","), "--allowedTools", readOnly.join(","),
+		...(mode === "manual" ? ["--permission-mode", "default", "--permission-prompt-tool", "stdio"] : ["--permission-mode", "auto"]),
 		...(resume ? ["--resume", resume] : [])];
+}
+
+/** What a tool call works on, for approval cards and session rules: the command, file or URL. */
+export function toolDetail(tool: string, input: Record<string, unknown>) {
+	const value = tool === "Bash" ? input.command : input.file_path ?? input.notebook_path ?? input.url ?? input.path ?? input.pattern;
+	return (typeof value === "string" ? value : JSON.stringify(input)).slice(0, 2000);
 }
 
 type RecordValue = Record<string, unknown>;
@@ -43,15 +57,64 @@ interface Transcript {
 	createdAt: string;
 	updatedAt: string;
 	messages: AgentMessage[];
+	/** Auto when unset. */
+	permissionMode?: PermissionMode;
+	/** The last auto run's first refused tool call, until the next prompt or a mode change. */
+	blocked?: { tool: string; detail: string };
+	/** "Approve for this session": the exact command for Bash, the whole tool otherwise. */
+	allow?: { tool: string; detail?: string }[];
 }
 
 class ClaudeSession extends LiveSessionBase {
 	private stop?: () => void;
 	private done?: Promise<void>;
+	private decide?: { id: string; resolve: (decision: PermissionDecision) => void };
 	constructor(private data: Transcript, private file: string, private binary: string) {
 		super(data.id, data.cwd);
 		this.state.messages = data.messages;
 		this.state.name = data.name;
+		this.state.permission = { mode: data.permissionMode ?? "auto", blocked: data.blocked };
+	}
+
+	private get mode(): PermissionMode {
+		return this.data.permissionMode ?? "auto";
+	}
+
+	private setBlocked(blocked: Transcript["blocked"]) {
+		this.data.blocked = blocked;
+		this.state.permission = { ...this.state.permission!, blocked };
+	}
+
+	/** Waits for the user's answer to one permission prompt, unless a session rule already allows it. */
+	private async approval(id: string, tool: string, detail: string, description?: string): Promise<PermissionDecision> {
+		if (this.data.allow?.some((rule) => rule.tool === tool && (rule.detail === undefined || rule.detail === detail))) return "allow";
+		this.state.permission = { ...this.state.permission!, pending: { id, tool, detail, description } };
+		this.emitStatus();
+		const decision = await new Promise<PermissionDecision>((resolve) => { this.decide = { id, resolve }; });
+		this.decide = undefined;
+		this.state.permission = { ...this.state.permission!, pending: undefined };
+		if (decision === "allow-session") {
+			(this.data.allow ??= []).push(tool === "Bash" ? { tool, detail } : { tool });
+			await this.persist().catch(() => {});
+		}
+		this.emitStatus();
+		return decision;
+	}
+
+	answerPermission(id: string, decision: PermissionDecision) {
+		if (this.decide?.id !== id) throw new HttpError(409, "This approval is no longer pending");
+		this.decide.resolve(decision);
+	}
+
+	async setPermissionMode(mode: PermissionMode) {
+		if (this.state.running) throw new HttpError(409, "Wait for Claude Code to finish or press Stop");
+		const retry = mode === "manual" && this.mode === "auto" && Boolean(this.data.blocked);
+		this.data.permissionMode = mode;
+		this.setBlocked(undefined);
+		this.state.permission = { mode };
+		await this.persist();
+		this.emitStatus();
+		if (retry) await this.prompt({ text: RETRY });
 	}
 
 	private async persist() {
@@ -70,6 +133,7 @@ class ClaudeSession extends LiveSessionBase {
 		if (input.images?.length) throw new HttpError(400, "Claude Code sessions accept text only");
 		this.state.running = true;
 		this.state.notice = undefined;
+		this.setBlocked(undefined);
 		this.emitStatus();
 		this.pushMessage({ role: "user", content: [textBlock(input.text)], timestamp: Date.now() });
 		this.done = this.run(input.text);
@@ -83,7 +147,7 @@ class ClaudeSession extends LiveSessionBase {
 		const partial: RecordValue[] = [];
 		const seen = new Set<string>();
 		const toolNames = new Map<string, string>();
-		const env = claudeAccountEnv(this.data.ownerId);
+		const mode = this.mode;
 		const safeText = (value: string) => redactLive(`${CLAUDE_CODE}:${this.id}`, value);
 		const safeBlock = async (block: RecordValue): Promise<RecordValue> => {
 			if (typeof block.text === "string") return { ...block, text: await safeText(block.text) };
@@ -96,14 +160,16 @@ class ClaudeSession extends LiveSessionBase {
 		};
 		try {
 			this.stop = () => { stopped = true; };
-			// Fail closed rather than accidentally running on a console/API-key login.
-			const connected = await claudeConnected(this.binary, env, this.cwd);
+			const endpoint = await claudeEndpointEnv(this.data.ownerId).catch(() => undefined);
+			const env = { ...claudeAccountEnv(this.data.ownerId), ...endpoint };
+			// Without a chosen endpoint, fail closed rather than accidentally running on a console/API-key login.
+			const connected = endpoint !== undefined || await claudeConnected(this.binary, env, this.cwd);
 			if (stopped) return;
 			if (!connected) {
-				failure = "Claude Code needs a Pro or Max subscription login. Open your avatar menu → Harness login.";
+				failure = "Claude Code needs a Pro or Max subscription login or a custom endpoint. Open your avatar menu → Harness login.";
 				return;
 			}
-			const child = spawn(this.binary, claudeArgs(this.data.resume), { cwd: this.cwd, env, stdio: "pipe" });
+			const child = spawn(this.binary, claudeArgs(this.data.resume, mode), { cwd: this.cwd, env, stdio: "pipe" });
 			const exit = new Promise<number | null>(resolve => {
 				child.once("error", () => { failure = "Could not start Claude Code."; });
 				child.once("close", resolve);
@@ -111,19 +177,38 @@ class ClaudeSession extends LiveSessionBase {
 			this.stop = () => {
 				if (stopped) return;
 				stopped = true;
+				this.decide?.resolve("deny");
 				child.kill("SIGTERM");
 				timer = setTimeout(() => child.kill("SIGKILL"), 2000);
 				timer.unref();
 			};
 			child.stderr.resume(); // Never echo raw diagnostics or credentials to chat.
 			child.stdin.on("error", () => {});
-			child.stdin.end(text);
+			// stdin stays open for the turn: permission answers go back on it. The result closes it.
+			const send = (message: object) => { if (child.stdin.writable) child.stdin.write(`${JSON.stringify(message)}\n`); };
+			send({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, session_id: "" });
 			const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
 			try {
 				for await (const line of lines) {
 					if (stopped) continue;
 					let event: RecordValue;
 					try { event = obj(JSON.parse(line)); } catch { continue; }
+					if (event.type === "control_request") {
+						const request = obj(event.request);
+						const requestId = String(event.request_id);
+						if (request.subtype !== "can_use_tool") {
+							send({ type: "control_response", response: { subtype: "error", request_id: requestId, error: "Not supported by Beezy" } });
+							continue;
+						}
+						const tool = String(request.tool_name);
+						const input = obj(request.input);
+						const description = typeof request.description === "string" ? await safeText(request.description.slice(0, 300)) : undefined;
+						const decision = await this.approval(requestId, tool, await safeText(toolDetail(tool, input)), description);
+						send({ type: "control_response", response: { subtype: "success", request_id: requestId, response: decision === "deny"
+							? { behavior: "deny", message: "The user denied this in Beezy." }
+							: { behavior: "allow", updatedInput: input } } });
+						continue;
+					}
 					if (event.parent_tool_use_id) continue;
 					if (event.type === "system" && event.subtype === "init" && typeof event.session_id === "string" && uuid.test(event.session_id)) {
 						this.data.resume = event.session_id;
@@ -171,6 +256,12 @@ class ClaudeSession extends LiveSessionBase {
 						this.emitStatus();
 					} else if (event.type === "result") {
 						gotResult = true;
+						child.stdin.end();
+						const denied = Array.isArray(event.permission_denials) ? obj(event.permission_denials[0]) : undefined;
+						if (mode === "auto" && denied?.tool_name) {
+							const tool = String(denied.tool_name);
+							this.setBlocked({ tool, detail: await safeText(toolDetail(tool, obj(denied.tool_input))) });
+						}
 						if (event.is_error || event.subtype !== "success") {
 							const errors = Array.isArray(event.errors) ? event.errors.filter(e => typeof e === "string").join("\n") : "";
 							const detail = errors || (typeof event.result === "string" ? event.result : "");
@@ -218,7 +309,7 @@ class ClaudeSession extends LiveSessionBase {
 export class ClaudeCodeAdapter implements HarnessAdapter {
 	readonly id = CLAUDE_CODE;
 	readonly label = "Claude Code";
-	readonly description = "Private subscription chat, with read-only project tools.";
+	readonly description = "Private Claude Code sessions on your subscription or your own endpoint, in auto or manual permission mode.";
 	readonly durable = false;
 	private sessions = new Map<string, ClaudeSession>();
 	constructor(private root = path.join(config.dataDir, "claude-code"), private binary = claudeBinary) {}
@@ -235,11 +326,17 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 	}
 	async listSessions(cwd: string) {
 		const files = await fs.readdir(this.dir(cwd)).catch(() => []);
-		return (await Promise.all(files.filter(file => file.endsWith(".json")).map(file => this.readSession(file.slice(0, -5), cwd))))
-			.filter(data => data !== undefined).map(({ messages, ...data }) => ({ ...data, messageCount: messages.length }));
+		return (await Promise.all(files.filter(file => file.endsWith(".json")).map(file => this.transcript(file.slice(0, -5), cwd))))
+			.filter(data => data !== undefined).map(({ messages, allow: _allow, ...data }) => ({ ...data, messageCount: messages.length }));
 	}
-	async readSession(id: string, cwd: string): Promise<Transcript | undefined> {
+	private async transcript(id: string, cwd: string): Promise<Transcript | undefined> {
 		try { return JSON.parse(await fs.readFile(this.file(id, cwd), "utf8")) as Transcript; } catch { return undefined; }
+	}
+	async readSession(id: string, cwd: string) {
+		const data = await this.transcript(id, cwd);
+		if (!data) return;
+		const permission: PermissionState = { mode: data.permissionMode ?? "auto", blocked: data.blocked };
+		return { ...data, permission };
 	}
 	live(id: string) { return this.sessions.get(id); }
 	liveSessions() { return [...this.sessions.values()]; }
@@ -252,7 +349,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 	async open(id: string, cwd: string) {
 		const current = this.live(id);
 		if (current) return current;
-		const data = await this.readSession(id, cwd);
+		const data = await this.transcript(id, cwd);
 		if (!data?.ownerId) throw new HttpError(404, "This Claude session has no personal login. Create a new session.");
 		return this.live(id) ?? this.attach(data);
 	}
@@ -260,7 +357,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 		if (!options.ownerId) throw new HttpError(403, "Claude Code requires a session owner");
 		const available = await this.available();
 		if (!available.ok) throw new HttpError(503, available.reason ?? "Claude Code unavailable");
-		if (!await claudeConnected(this.binary, claudeAccountEnv(options.ownerId), cwd)) throw new HttpError(409, "Connect Claude Code from your avatar menu → Harness login first");
+		if (!await claudeEndpointEnv(options.ownerId) && !await claudeConnected(this.binary, claudeAccountEnv(options.ownerId), cwd)) throw new HttpError(409, "Connect Claude Code or choose a custom endpoint in your avatar menu → Harness login first");
 		const now = new Date().toISOString();
 		const data: Transcript = { id: randomUUID(), ownerId: options.ownerId, cwd, name: options.name, createdAt: now, updatedAt: now, messages: [] };
 		await fs.mkdir(this.dir(cwd), { recursive: true, mode: 0o700 });

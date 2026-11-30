@@ -3,6 +3,7 @@ import type { NextFunction, Request, Response, Router } from "express";
 import express from "express";
 import { z } from "zod";
 import { claudeLoginRoutes } from "./claude-login.js";
+import { endpointRoutes } from "./endpoints.js";
 import { piCodexLoginRoutes } from "./pi-codex-login.js";
 import { piProfile, savePiKey } from "./pi-profiles.js";
 import { sessionDefaultsSchema } from "./preferences.js";
@@ -131,7 +132,7 @@ const failures = new Map<string, { count: number; until: number }>();
 
 export function authRoutes(): Router {
 	const router = express.Router();
-	router.use(claudeLoginRoutes(requireAuth), piCodexLoginRoutes(requireAuth));
+	router.use(claudeLoginRoutes(requireAuth), piCodexLoginRoutes(requireAuth), endpointRoutes(requireAuth));
 	router.get("/auth/pi-profile", requireAuth, async (req, res) => {
 		res.json({ connected: Boolean(await piProfile(req.user!.id)) });
 	});

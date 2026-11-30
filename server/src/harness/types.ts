@@ -58,6 +58,7 @@ export interface SessionState {
 	live: boolean;
 	/** Messages whose deletion waits for the current run to end (filled in by the session layer). */
 	pendingDeletes?: { timestamp?: number; text: string }[];
+	permission?: PermissionState;
 }
 
 export type SessionEvent =
@@ -93,7 +94,23 @@ export interface LiveSession {
 	setThinkingLevel(level: string): Promise<void>;
 	setName(name: string): Promise<void>;
 	answerDialog(id: string, answer: { value?: string; confirmed?: boolean; cancelled?: boolean }): void;
+	/** Harnesses with permission modes (Claude Code): switching to manual after a block retries the blocked step. */
+	setPermissionMode?(mode: PermissionMode): Promise<void>;
+	/** Answers the pending tool approval. */
+	answerPermission?(id: string, decision: PermissionDecision): void;
 	close(): Promise<void>;
+}
+
+export type PermissionMode = "auto" | "manual";
+export type PermissionDecision = "allow" | "allow-session" | "deny";
+
+/** Permission state of harnesses with modes, shown under the run. */
+export interface PermissionState {
+	mode: PermissionMode;
+	/** The last run in auto mode had a tool call refused; offering manual mode makes sense. */
+	blocked?: { tool: string; detail: string };
+	/** A tool call waiting for the user's approval (manual mode). */
+	pending?: { id: string; tool: string; detail: string; description?: string };
 }
 
 export interface ToolInfo {
@@ -164,7 +181,7 @@ export interface HarnessAdapter {
 	listSessions(cwd: string): Promise<SessionListing[]>;
 	/** Messages of a session that is not live, without starting anything. */
 	/** A stored session: its messages, name, and the model and thinking level it last used. */
-	readSession(id: string, cwd: string): Promise<{ messages: AgentMessage[]; name?: string; model?: { provider: string; id: string }; thinkingLevel?: string } | undefined>;
+	readSession(id: string, cwd: string): Promise<{ messages: AgentMessage[]; name?: string; model?: { provider: string; id: string }; thinkingLevel?: string; permission?: PermissionState } | undefined>;
 	live(id: string): LiveSession | undefined;
 	liveSessions(): LiveSession[];
 	/** Attach to a session, starting its runtime if needed. */

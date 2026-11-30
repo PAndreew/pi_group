@@ -18,6 +18,7 @@ import {
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { GitStatusIndicator } from "@/components/git-status"
+import { PermissionControls } from "@/components/permission-controls"
 import { toast } from "sonner"
 import { MentionComposer, PiAvatar, type ParsedMessage, type Person } from "@/components/mention-composer"
 import { AuthorAvatar } from "@/components/author-avatar"
@@ -239,10 +240,13 @@ function RunView({
   onAnswer,
   answered,
   interactions,
+  permission,
   folder,
 }: {
   run: Run
   folder?: string
+  /** Approval buttons and mode switches (Claude Code), under the last run's bubble. */
+  permission?: React.ReactNode
   onOpen: (index: number | null, failed?: boolean) => void
   question?: ExtensionDialog
   onAnswer?: (answer: DialogAnswer) => void
@@ -299,6 +303,7 @@ function RunView({
               editBlocked={onEdit && editBlocked}
             />
           )}
+          {permission}
         </div>
       )}
     </div>
@@ -601,6 +606,7 @@ export function SessionView({ sessionKey, initialBrowserShown = false, header, o
               <span className="shrink-0">{running ? "running" : state?.live ? "idle" : "stopped"}</span>
               <GitStatusIndicator sessionKey={sessionKey} running={Boolean(running)} activity={state?.messages.length ?? 0} />
               {summary && <span className="shrink-0">· {summary.harness}</span>}
+              {state?.permission && <span className="shrink-0" title={tr("permission.modeTitle")}>· {tr(state.permission.mode === "manual" ? "permission.manual" : "permission.auto")}</span>}
               {summary?.pinned && <Pin className="size-3 shrink-0" />}
               {summary?.visibility === "shared" && <Share2 className="size-3 shrink-0" />}
               {reconnecting && <span className="shrink-0 text-amber-600">{tr("ui.reconnecting-ea67c8")}</span>}
@@ -684,6 +690,7 @@ export function SessionView({ sessionKey, initialBrowserShown = false, header, o
                 onAnswer={run === lastRun && question && canWrite ? answer(question) : undefined}
                 answered={answered.filter((a) => a.runKey === run.key)}
                 interactions={cards.length > 0 ? <InteractionCards cards={cards} canWrite={canWrite} onResolved={interactions.onResolved} /> : undefined}
+                permission={run === lastRun && state?.permission ? <PermissionControls sessionKey={sessionKey} permission={state.permission} running={Boolean(running)} canWrite={canWrite} /> : undefined}
               />
             })}
             {state?.notice?.level === "error" && !running && (
