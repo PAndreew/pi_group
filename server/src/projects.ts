@@ -7,6 +7,7 @@ import { requireAuth } from "./auth.js";
 import { getChat, memberIds, setChatProject } from "./chats.js";
 import { config } from "./config.js";
 import { HttpError, resolveSafe, toRel } from "./files.js";
+import { within } from "./paths.js";
 import { pushToUser } from "./push.js";
 import { accessOf } from "./sessions.js";
 import { CONTEXT_DEFAULTS, type ContextPolicy } from "../extensions/lib/context-policy.mjs";
@@ -65,7 +66,7 @@ export interface MoveRequest {
 }
 
 const MAX_PROJECTS = 100;
-const inside = (dir: string, cwd: string) => cwd === dir || cwd.startsWith(dir + path.sep);
+const inside = (dir: string, cwd: string) => within(dir, cwd);
 
 /** The tenant's General project, made on first use. */
 export function generalProject(tenant = tenantId()) {

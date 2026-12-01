@@ -13,13 +13,19 @@ export const claudeAccountDir = (id: string) => path.join(config.dataDir, "claud
 export function claudeEnv(env = process.env) {
 	// Proxy and CA settings pass through: behind a corporate proxy the CLI reaches nothing without them.
 	// CLAUDE_CODE_SHELL lets hosts whose login profile breaks non-interactive login shells give the CLI another shell.
+	// On Windows, programs need the system variables, and Claude Code finds Git Bash for its Bash tool on its own or
+	// through CLAUDE_CODE_GIT_BASH_PATH.
 	return Object.fromEntries(["HOME", "USER", "LOGNAME", "PATH", "LANG", "LC_ALL", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
-		"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "CLAUDE_CODE_SHELL"]
+		"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "CLAUDE_CODE_SHELL",
+		...(process.platform === "win32" ? WINDOWS_ENV : [])]
 		.flatMap(key => env[key] === undefined ? [] : [[key, env[key]]]));
 }
+const WINDOWS_ENV = ["SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERNAME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "CommonProgramFiles", "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "CLAUDE_CODE_GIT_BASH_PATH"];
 export function claudeAccountEnv(id: string) {
 	const dir = claudeAccountDir(id);
-	return { ...claudeEnv(), HOME: dir, XDG_CONFIG_HOME: dir, XDG_DATA_HOME: dir, XDG_RUNTIME_DIR: undefined, DBUS_SESSION_BUS_ADDRESS: undefined, CLAUDE_CONFIG_DIR: dir };
+	// Windows takes the home folder from USERPROFILE, so it points at the account too.
+	return { ...claudeEnv(), HOME: dir, XDG_CONFIG_HOME: dir, XDG_DATA_HOME: dir, XDG_RUNTIME_DIR: undefined, DBUS_SESSION_BUS_ADDRESS: undefined, CLAUDE_CONFIG_DIR: dir,
+		...(process.platform === "win32" ? { USERPROFILE: dir } : {}) };
 }
 export async function claudeConnected(binary: string, env: NodeJS.ProcessEnv, cwd: string) {
 	try {
