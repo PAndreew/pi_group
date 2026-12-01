@@ -5,7 +5,7 @@ import path from "node:path";
 import express, { type Request, type Response, type Router } from "express";
 import { z } from "zod";
 import { requireAdmin, requireAuth } from "./auth.js";
-import { generateSessionTitle } from "./session-title.js";
+import { generateClaudeTitle, generateSessionTitle } from "./session-title.js";
 import { gitStatus } from "./git-status.js";
 import { creationOptions } from "./preferences.js";
 import { availablePreferredModel, piProfile } from "./pi-profiles.js";
@@ -359,15 +359,21 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 		const live = adapter.live(meta.id);
 		const previous = meta.name;
 		const state = live?.state ?? await adapter.readSession(meta.id, meta.cwd);
-		// Claude Code models are not pi models; title generation runs through pi.
-		if (meta.harness === CLAUDE_CODE) throw new HttpError(400, "Titles cannot be generated for Claude Code sessions; rename the session instead");
-		if (!state?.model) throw new HttpError(400, "Select a model before generating a title");
-		const text = firstPrompt?.text ?? state.messages.filter(m => m.role === "user" || m.role === "assistant").map(m => `${m.role}: ${messageText(m)}`).join("\n");
+		const claude = meta.harness === CLAUDE_CODE;
+		// Claude Code sessions are private: only the owner's own Claude login titles them, never pi.
+		if (claude && meta.ownerId !== user.id) throw new HttpError(403, "Only the session's owner can generate its title");
+		if (!claude && !state?.model) throw new HttpError(400, "Select a model before generating a title");
+		const text = firstPrompt?.text ?? (state?.messages ?? []).filter(m => m.role === "user" || m.role === "assistant").map(m => `${m.role}: ${messageText(m)}`).join("\n");
 		if (!text) throw new HttpError(400, "Session has no messages");
 		// Automatic titles use the same credentials as the accepted turn. Manual titles never borrow another user's profile.
-		const authProfile = firstPrompt ? firstPrompt.authProfile : meta.harness !== "pi" ? undefined : state.model.provider === "lithosai" ? await lithosVaultProfile(user.id) : await piProfile(user.id);
-		if (!firstPrompt && !authProfile && (live?.authProfile || state.model.provider === "lithosai")) throw new HttpError(400, "Connect your own Pi profile to generate a title for this model");
-		const name = await generateSessionTitle(state.model, text, authProfile);
+		let name: string;
+		if (claude) name = await generateClaudeTitle(user.id, text).catch((error: Error) => { throw new HttpError(502, error.message); });
+		else {
+			const model = state!.model!;
+			const authProfile = firstPrompt ? firstPrompt.authProfile : meta.harness !== "pi" ? undefined : model.provider === "lithosai" ? await lithosVaultProfile(user.id) : await piProfile(user.id);
+			if (!firstPrompt && !authProfile && (live?.authProfile || model.provider === "lithosai")) throw new HttpError(400, "Connect your own Pi profile to generate a title for this model");
+			name = await generateSessionTitle(model, text, authProfile);
+		}
 		const current = store.session(meta.key);
 		if (!current || current.deleted) throw new HttpError(404, "Session unavailable");
 		if (current.name !== previous) return current.name ?? "";
@@ -435,7 +441,7 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 		const input = { ...body, text: (injectMemory ? wrapProjectMemory(memory) : "") + body.text + machines, mode: body.mode ?? (live.state.running ? ("followUp" as const) : undefined) };
 		const current = store.session(meta.key)!;
 		const ledger = current.authorship ??= { authors: {}, pending: [] };
-		const autoTitle = meta.harness !== CLAUDE_CODE && !options.background && user.sessionDefaults?.autoTitle === true && !current.firstMessage && !current.name;
+		const autoTitle = !options.background && user.sessionDefaults?.autoTitle === true && !current.firstMessage && !current.name;
 		const promptId = registerPrompt(ledger, live.state.messages, input, { id: user.id, username: user.username }, fromBrowser);
 		saveNow();
 		try {

@@ -1,12 +1,14 @@
 import { useLocale } from "@/lib/i18n"
-import { Camera, Check, Globe, Paperclip } from "lucide-react"
+import { Camera, Check, ChevronDown, Globe, Paperclip } from "lucide-react"
 import { Fragment, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { toast } from "sonner"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { useAuth } from "@/hooks/use-auth"
 import { useSessionStream } from "@/hooks/use-session-stream"
 import { api, type ModelInfo } from "@/lib/api"
+import { ProviderLogo } from "@/components/provider-logo"
+import { cn } from "@/lib/utils"
 
 export interface ComposerConfig { harness?: string; model?: { provider: string; id: string }; thinkingLevel?: string }
 
@@ -60,6 +62,8 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
   const [sessionModels, setSessionModels] = useState<ModelInfo[]>([])
   const [modelsBy, setModelsBy] = useState<Record<string, ModelInfo[]>>({})
   const [busy, setBusy] = useState(false)
+  // Home: the runtime whose models are unfolded in the model menu; opening the menu unfolds the chosen one.
+  const [expanded, setExpanded] = useState<string>()
   const camera = useRef<HTMLInputElement>(null)
   const anchor = useRef<HTMLSpanElement>(null)
   const [modelTarget, setModelTarget] = useState<Element | null>(null)
@@ -118,22 +122,27 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
   }
   return <>
     <span ref={anchor} className="hidden" />
-    {modelTarget && createPortal(<DropdownMenu>
+    {modelTarget && createPortal(<DropdownMenu onOpenChange={(open) => { if (open) setExpanded(harness) }}>
       <DropdownMenuTrigger asChild>
         <button type="button" aria-label={tr("ui.current-session-model-f555c9")} title={logo ? tr("composer.runtime", { name: logo.label }) : undefined} className="inline-flex max-w-full items-center gap-1.5 px-2 py-1 text-xs text-foreground hover:text-foreground disabled:opacity-75" disabled={disabled || locked || busy || (runtimes ? !available.length : !models.length)}>
           {logo && <img src={`${import.meta.env.BASE_URL}${logo.src}`} alt={logo.label} className="size-3.5 shrink-0 object-contain" />}
           <span className="truncate">{modelLabel ?? "Model"}</span>
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="center" className={`${runtimes ? "max-h-[min(70dvh,32rem)]" : "max-h-72"} max-w-[90vw] overflow-y-auto`}>
+      <DropdownMenuContent side="top" align="center" collisionPadding={8} className={cn(runtimes ? "max-h-[min(70dvh,32rem)]" : "max-h-72", "w-[min(18rem,calc(100vw-1rem))] overflow-y-auto rounded-xl [&_[role=menuitem]]:rounded-md")}>
         {runtimes && !sessionKey ? available.map((id, index) => {
           const list = modelsBy[id] ?? []
           const label = HARNESS_LOGO[id]?.label ?? id
           return <Fragment key={id}>
             {index > 0 && <DropdownMenuSeparator />}
             {list.length > 0 ? <>
-              <DropdownMenuLabel className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">{runtimeIcon(id)}{label}</DropdownMenuLabel>
-              {list.map((m) => <DropdownMenuItem key={`${m.provider}/${m.id}`} className="whitespace-normal pl-7 [overflow-wrap:anywhere]" onSelect={() => pick(id, m)}>
+              <DropdownMenuItem aria-expanded={expanded === id} className="text-xs text-muted-foreground" onSelect={(e) => { e.preventDefault(); setExpanded((open) => open === id ? undefined : id) }}>
+                {runtimeIcon(id)}<span className="flex-1">{label}</span>
+                {harness === id && expanded !== id && <Check className="size-3.5" />}
+                <ChevronDown className={cn("size-3.5 transition-transform", expanded === id && "rotate-180")} />
+              </DropdownMenuItem>
+              {expanded === id && list.map((m) => <DropdownMenuItem key={`${m.provider}/${m.id}`} className="whitespace-normal pl-7 [overflow-wrap:anywhere]" onSelect={() => pick(id, m)}>
+                <ProviderLogo model={m} />
                 <span className="flex-1">{m.name}</span>
                 {harness === id && state?.model?.provider === m.provider && state?.model?.id === m.id && <Check className="size-3.5" />}
               </DropdownMenuItem>)}
@@ -148,7 +157,7 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
             const supported = m.thinkingLevels ?? ["off"]
             onDraftChange?.({ harness, model: { provider: m.provider, id: m.id }, thinkingLevel: supported.includes(level) ? level : supported[0] })
           }
-        }}>{m.name}</DropdownMenuItem>)}
+        }}><ProviderLogo model={m} /><span className="flex-1">{m.name}</span>{state?.model?.provider === m.provider && state?.model?.id === m.id && <Check className="size-3.5" />}</DropdownMenuItem>)}
       </DropdownMenuContent>
     </DropdownMenu>, modelTarget)}
     <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { onCamera(Array.from(e.target.files ?? [])); e.target.value = "" }} />

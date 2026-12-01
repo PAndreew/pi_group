@@ -21,7 +21,7 @@ A custom endpoint is your own model gateway: Databricks AI Gateway, LiteLLM, a c
 
 **Claude Code** runs on an endpoint when you pick it under **Claude Code runs on**. Beezy then starts the CLI with `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS` and the model, instead of checking for a subscription. The model is usually one of the endpoint's Anthropic models, with the gateway's own id (`databricks-claude-opus-5-5`); auto mode works with such ids from CLI v2.1.332 (older versions silently fell back to the default mode for some). The optional background model is used for Claude Code's small tasks.
 
-**Models.** The model picker under the message box lists Claude Code's models like pi's: on an endpoint its Claude Code model, then its other Anthropic models; on a subscription the CLI's `opus`, `sonnet` and `haiku` aliases. A new session starts on the model picked on the home screen (else the first), a session can switch between runs, and each run passes `--model`. Title generation runs through pi and is not available for Claude Code sessions.
+**Models.** The model picker under the message box lists Claude Code's models like pi's: on an endpoint its Claude Code model, then its other Anthropic models; on a subscription the CLI's `opus`, `sonnet` and `haiku` aliases. A new session starts on the model picked on the home screen (else the first), a session can switch between runs, and each run passes `--model`. Titles (the menu item, or automatic titles) come from your own Claude login: a one-shot `claude -p` on the `haiku` alias (the background model on an endpoint) with no tools.
 
 Endpoints are personal: stored in `DATA_DIR/endpoints/` (mode 600), one file per user, used only for that user's sessions.
 

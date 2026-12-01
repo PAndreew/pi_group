@@ -327,11 +327,11 @@ export function MentionComposer({
       {children}
       <div className="relative min-w-0 px-3">
       {selectedFolder && (
-        <div ref={pill} className="absolute top-2 left-3 z-10 max-w-[50%]">
-          <button type="button" aria-label={`Remove folder ${selectedFolder}`} title={`Remove folder /${selectedFolder}`} className="inline-flex max-w-full items-center gap-2 rounded-full border bg-background px-3 py-1 text-sm hover:bg-accent" onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => { folderSelection?.onChange(undefined); setToken(undefined); input.current?.focus() }}>
-            <Folder className="size-3.5 shrink-0" />
+        <div ref={pill} className="absolute top-3 left-3 z-10 flex h-5 max-w-[50%] items-center">
+          <button type="button" aria-label={`Remove folder ${selectedFolder}`} title={`Remove folder /${selectedFolder}`} className="inline-flex h-5 max-w-full items-center gap-1 rounded-full border bg-background px-2 text-xs leading-none hover:bg-accent" onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => { folderSelection?.onChange(undefined); setToken(undefined); input.current?.focus() }}>
+            <Folder className="size-3 shrink-0" />
             <span className="truncate">{selectedFolder}</span>
-            <Trash2 className="size-3.5 shrink-0 text-muted-foreground" />
+            <Trash2 className="size-3 shrink-0 text-muted-foreground" />
           </button>
         </div>
       )}
@@ -399,7 +399,7 @@ export function MentionComposer({
 /** Beezy's avatar, beside people's. */
 export function PiAvatar({ small }: { small?: boolean }) {
   return (
-    <span className={cn("inline-flex shrink-0 items-center justify-center rounded-full bg-message-card p-1", small ? "size-avatar-sm" : "size-avatar")}>
+    <span className={cn("inline-flex shrink-0 items-center justify-center rounded-full border border-black/10 bg-message-card p-0.5 shadow-sm", small ? "size-avatar-sm" : "size-avatar")}>
       <img src={`${import.meta.env.BASE_URL}beezy-logo.svg`} alt="Beezy" title="Beezy" className="size-full object-contain" />
     </span>
   )
