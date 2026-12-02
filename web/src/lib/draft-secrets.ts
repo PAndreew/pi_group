@@ -44,10 +44,3 @@ export function findDraftSecrets(text: string): DraftSecret[] {
 export function referenceDraftSecret(text: string, value: string, key: string) {
   return text.replaceAll(value, () => `{{vault:${key}}}`)
 }
-
-/** Preview never displays detected values (including repeat occurrences). */
-export function redactDraftSecrets(text: string) {
-  const values = [...new Set(findDraftSecrets(text).map(({ value }) => value))].sort((a, b) => b.length - a.length)
-  for (const value of values) text = text.replaceAll(value, "[hidden credential]")
-  return text
-}

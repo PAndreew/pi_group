@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { findDraftSecrets, redactDraftSecrets, referenceDraftSecret } from '../src/lib/draft-secrets.ts'
+import { findDraftSecrets, referenceDraftSecret } from '../src/lib/draft-secrets.ts'
 
 const token = `ghp_${'A2'.repeat(18)}`
 const ref = key => '{' + `{vault:${key}}}`
@@ -11,7 +11,6 @@ test('detects a provider token, preferring a named assignment, and replaces exac
   const updated = referenceDraftSecret(draft, token, 'GITHUB_TOKEN')
   assert.equal(updated, `Use GITHUB_TOKEN="${ref('GITHUB_TOKEN')}". Again: ${ref('GITHUB_TOKEN')}`)
   assert.deepEqual(findDraftSecrets(updated), [])
-  assert.equal(redactDraftSecrets(draft).includes(token), false)
 })
 
 test('catches a mixed-character value explicitly labelled as a secret in prose', () => {

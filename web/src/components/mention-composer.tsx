@@ -1,11 +1,10 @@
 import { useLocale } from "@/lib/i18n"
 import { File, Folder, Trash2 } from "lucide-react"
-import { useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { AuthorAvatar } from "@/components/author-avatar"
 import { MachineOption } from "@/components/machine-dropup"
 import { ComposerBox } from "@/components/composer-box"
-import { Markdown } from "@/components/markdown"
 import { SuggestionDropup } from "@/components/suggestion-dropup"
 import { SuggestionHeader } from "@/components/suggestion-header"
 import { Textarea } from "@/components/ui/textarea"
@@ -13,7 +12,6 @@ import { DraftVaultDialog } from "@/components/vault-dialog"
 import { useDraftSecretGuard } from "@/hooks/use-draft-secret-guard"
 import { useSilentDictation } from "@/hooks/use-silent-dictation"
 import { api, type RemoteMachine } from "@/lib/api"
-import { redactDraftSecrets } from "@/lib/draft-secrets"
 import { matchMachines, remoteMachines } from "@/lib/remote-machines"
 import { cn, relativePath } from "@/lib/utils"
 
@@ -123,7 +121,6 @@ export function MentionComposer({
   }, [showHints, hintCount])
   const input = useRef<HTMLTextAreaElement>(null)
   const submitting = useRef(false)
-  const renderedDraft = useDeferredValue(value)
   const guard = useDraftSecretGuard(value, onChange)
   // The folder pill sits over the start of the first line; only that line is indented, so text flows under it.
   const pill = useRef<HTMLDivElement>(null)
@@ -401,11 +398,6 @@ export function MentionComposer({
       onMention={addMention}
       controls={controls}
       editor={editor}
-      preview={value.trim() && renderedDraft.trim() && (
-        <div className="px-3 pb-2 not-has-[.prose-pi:not(:empty)]:hidden">
-          <Markdown mode="draft" text={redactDraftSecrets(renderedDraft)} className="max-h-[min(9rem,25dvh)] overflow-auto rounded-xl border bg-background px-3 py-2 text-sm" />
-        </div>
-      )}
       onDictate={editing ? undefined : dictation.click}
       dictationPhase={dictation.phase}
       dictationHint={value.trim() && dictation.phase === 'loading' ? undefined : dictation.hint}

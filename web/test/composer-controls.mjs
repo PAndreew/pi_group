@@ -97,8 +97,11 @@ try {
   assert.ok(center < 2, `model must be centered, offset ${center}`)
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
 
-  await editor.fill('Ask the agent')
-  assert.deepEqual(await submit(), { text: 'Ask the agent', pi: true, userIds: [], harness: 'pi', model: { provider: 'test', id: 'two' }, thinkingLevel: 'off' })
+  const markdownDraft = '## Ask the agent\n\nKeep **this** and `that`.'
+  await editor.fill(markdownDraft)
+  assert.equal(await editor.inputValue(), markdownDraft)
+  assert.equal(await composer.locator('.prose-pi').count(), 0, 'Markdown stays plain text in the composer')
+  assert.deepEqual(await submit(), { text: markdownDraft, pi: true, userIds: [], harness: 'pi', model: { provider: 'test', id: 'two' }, thinkingLevel: 'off' })
 
   await editor.fill('Ask both people')
   await editor.press('Home')

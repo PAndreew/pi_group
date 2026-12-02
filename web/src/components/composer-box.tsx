@@ -39,7 +39,6 @@ function useIdle(ms: number) {
 export function ComposerBox({
   children,
   editor,
-  preview,
   onMention,
   controls,
   onSend,
@@ -53,7 +52,6 @@ export function ComposerBox({
 }: {
   children: React.ReactNode
   editor: React.ReactNode
-  preview?: React.ReactNode
   onMention: () => void
   controls?: React.ReactNode
   onSend: () => void
@@ -99,7 +97,6 @@ export function ComposerBox({
           {dictate ? preparing ? <LoaderCircle className={`${ICON} animate-spin`} /> : recording ? <Square className={`${ICON} animate-pulse`} /> : <AudioLines className={ICON} /> : onStop ? <Pause className={`${ICON} pause-shimmer`} /> : <SendHorizontal className={ICON} />}
         </Button>
       </div>
-      {preview}
       {dictationHint && <p role="status" aria-live="polite" className="px-3 pb-2 text-xs text-muted-foreground">{dictationHint}</p>}
     </div>
     <div data-model-picker className="flex min-w-0 justify-center" />
