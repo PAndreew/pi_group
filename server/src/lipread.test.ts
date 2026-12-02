@@ -37,7 +37,7 @@ test('native recognition is authenticated, bounded and proxied; correction is op
     const login = await fetch(base + '/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'lip-test', password: 'test-password' }) });
     const cookie = login.headers.get('set-cookie')!.split(';')[0];
     const headers = { Cookie: cookie, 'Content-Type': 'application/json', 'X-Pi-Group': '1' };
-    assert.deepEqual(await (await fetch(base + '/lipread/config', { headers })).json(), { mode: 'server', ready: false, correction: false });
+    assert.deepEqual(await (await fetch(base + '/lipread/config', { headers })).json(), { mode: 'server', configured: false, ready: false, correction: false });
     assert.equal((await fetch(base + '/lipread/correct', { method: 'POST', headers, body: JSON.stringify({ text: 'HELLO THERE' }) })).status, 503);
     settings.llmApiKey = 'test-only'; settings.llmModel = 'test-model';
     const remote = upstream.address(); assert.ok(remote && typeof remote !== 'string');

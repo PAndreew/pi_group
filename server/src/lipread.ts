@@ -18,7 +18,7 @@ export function lipreadRoutes(settings = lipreadConfig) {
         ready = response.ok && (await response.json() as { ready?: boolean }).ready === true;
       } catch { /* Offline is a status, not a reason to load a model in the browser. */ }
     }
-    res.json({ mode: 'server', ready, correction: Boolean(settings.llmApiKey && settings.llmModel) });
+    res.json({ mode: 'server', configured: Boolean(native), ready, correction: Boolean(settings.llmApiKey && settings.llmModel) });
   });
   const readClip = express.raw({ type: ['video/*', 'application/octet-stream'], limit: '12mb' });
   router.post('/lipread/transcribe', requireAuth, (req, res, next) => {

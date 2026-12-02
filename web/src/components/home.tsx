@@ -70,8 +70,9 @@ export function Home({ selectSessions, creatingSession }: { selectSessions?: boo
       <div data-chat-composer className="relative p-2 sm:p-3">
         {/* Same width as the composer inside a session (max-w-3xl). */}
         <div className="relative mx-auto grid w-full max-w-3xl gap-1">
+        {/* The composer box is max-w-2xl and centred; the folder row lines up with its edge. */}
         {recent.length > 0 && !overlay && (
-          <div className="flex min-w-0 gap-1.5 overflow-x-auto pb-1" aria-label={t("home.recentFolders")}>
+          <div className="mx-auto flex w-full max-w-2xl min-w-0 gap-1.5 overflow-x-auto px-3 pb-1" aria-label={t("home.recentFolders")}>
             {recent.map((f) => (
               <button
                 key={f}

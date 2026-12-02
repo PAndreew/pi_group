@@ -5,9 +5,8 @@ export type DictationPhase = 'loading' | 'ready' | 'opening' | 'recording' | 'de
 
 /** Browser records only. The separate Pi service keeps every ML model permanently warm. */
 export function useSilentDictation(onText: (text: string) => void) {
-  const [phase, setPhase] = useState<DictationPhase>('ready')
+  const [phase, setPhase] = useState<DictationPhase>('unavailable')
   const [hint, setHint] = useState('')
-  const [retry, setRetry] = useState(0)
   const stream = useRef<MediaStream | null>(null)
   const recorder = useRef<MediaRecorder | null>(null)
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -31,23 +30,25 @@ export function useSilentDictation(onText: (text: string) => void) {
       if (current.state !== 'inactive') current.stop()
     }
     releaseCamera()
-    if (alive.current) { setPhase('ready'); setHint('') }
+    if (alive.current) { setPhase(previous => previous === 'unavailable' ? previous : 'ready'); setHint('') }
   }, [releaseCamera])
 
   useEffect(() => {
     alive.current = true
     const controller = new AbortController()
-    const checkedOperation = operation.current
+    let recheck: ReturnType<typeof setTimeout> | undefined
     // Only a tiny health/config request: never download or initialize any browser ML models.
-    void fetch('/api/lipread/config', { signal: controller.signal }).then(r => r.json()).then(config => {
+    // Until the service reports ready the composer shows no dictation button at all; a configured
+    // service that is still starting is checked again quietly.
+    const check = () => void fetch('/api/lipread/config', { signal: controller.signal }).then(r => r.json()).then(config => {
       if (controller.signal.aborted) return
       correction.current = Boolean(config.correction)
-      if (!config.ready && operation.current === checkedOperation) {
-        setPhase('unavailable'); setHint('Pi lip reader is offline or starting. Click to check again.')
-      } else if (config.ready) { setPhase(previous => previous === 'unavailable' ? 'ready' : previous); setHint(previous => previous.startsWith('Pi lip reader is offline') ? '' : previous) }
-    }).catch(() => { /* A transient health failure must not disable ordinary recording/typing. */ })
-    return () => { controller.abort(); alive.current = false; cancel() }
-  }, [retry, cancel])
+      if (config.ready) setPhase(previous => previous === 'unavailable' ? 'ready' : previous)
+      else if (config.configured !== false) recheck = setTimeout(check, 30_000)
+    }).catch(() => { if (!controller.signal.aborted) recheck = setTimeout(check, 30_000) })
+    check()
+    return () => { controller.abort(); clearTimeout(recheck); alive.current = false; cancel() }
+  }, [cancel])
 
   async function transcribe(blob: Blob, id: number) {
     const cancelled = () => !alive.current || operation.current !== id
@@ -136,7 +137,6 @@ export function useSilentDictation(onText: (text: string) => void) {
   }
 
   return { phase, hint, cancel, click: () => {
-    if (phase === 'unavailable') { setRetry(n => n + 1); return }
     if (phase === 'recording') stop()
     else if (phase === 'ready') void start()
   } }

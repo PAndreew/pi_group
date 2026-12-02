@@ -65,7 +65,8 @@ export function ComposerBox({
 }) {
   const { t } = useLocale()
   const { idle, poke } = useIdle(GLOW_IDLE_MS)
-  const dictate = !canSend && !onStop && !sending && Boolean(onDictate)
+  // No dictation model: no dictation button, just a disabled send button until there is text.
+  const dictate = !canSend && !onStop && !sending && Boolean(onDictate) && dictationPhase !== 'unavailable'
   const preparing = dictate && ['loading', 'opening', 'decoding'].includes(dictationPhase)
   const recording = dictate && dictationPhase === 'recording'
   const label = t(dictate ? dictationLabels[dictationPhase] : onStop ? "composer.pause" : "composer.send")
