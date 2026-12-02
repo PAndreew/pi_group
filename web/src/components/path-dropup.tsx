@@ -1,5 +1,6 @@
 import { useLocale } from "@/lib/i18n"
 import { File, Folder } from "lucide-react"
+import { SuggestionDropup } from "@/components/suggestion-dropup"
 import { SuggestionHeader } from "@/components/suggestion-header"
 import { useEffect, useState } from "react"
 import { api } from "@/lib/api"
@@ -28,10 +29,9 @@ export function PathDropup({ value, folder, onPick }: { value: string; folder: s
     }
   }, [query])
 
-  if (!match || dismissed === value || !entries.length) return null
-
   return (
-    <div data-suggestions className="absolute bottom-full left-0 z-20 mb-1 flex max-h-64 w-full max-w-sm flex-col rounded-md border bg-[var(--composer-background)] text-[var(--composer-foreground)] shadow-md">
+    <SuggestionDropup>
+      {match && dismissed !== value && entries.length > 0 && <>
       <SuggestionHeader title={tr("composer.chooseFolder")} dismissLabel={tr("ui.dismiss-file-suggestions-f6c731")} onDismiss={() => setDismissed(value)} />
       <div className="chat-scroll-fade min-h-0 flex-1 overflow-y-auto px-1 py-2">
       {entries.map((e) => (
@@ -47,6 +47,7 @@ export function PathDropup({ value, folder, onPick }: { value: string; folder: s
         </button>
       ))}
       </div>
-    </div>
+      </>}
+    </SuggestionDropup>
   )
 }

@@ -1,6 +1,7 @@
 import { useLocale } from "@/lib/i18n"
 import { Server, X } from "lucide-react"
 import { useEffect, useState } from "react"
+import { SuggestionDropup } from "@/components/suggestion-dropup"
 import { StatusDot } from "@/components/remote-machines-dialog"
 import type { RemoteMachine } from "@/lib/api"
 import { matchMachines, remoteMachines } from "@/lib/remote-machines"
@@ -19,9 +20,9 @@ export function MachineDropup({ value, onChange }: { value: string; onChange: (v
     return () => { alive = false }
   }, [query])
   const found = query === undefined ? [] : matchMachines(machines, query)
-  if (!match || dismissed === value || !found.length) return null
   return (
-    <div data-suggestions className="absolute bottom-full left-0 z-20 mb-1 flex max-h-64 w-full max-w-sm flex-col rounded-md border bg-[var(--composer-background)] text-[var(--composer-foreground)] shadow-md">
+    <SuggestionDropup>
+      {match && dismissed !== value && found.length > 0 && <>
       <div className="flex shrink-0 justify-end px-1 pt-1">
         <button type="button" aria-label={tr("ui.dismiss-machine-suggestions-a5420f")} className="rounded p-1.5 hover:bg-accent" onClick={() => setDismissed(value)}><X className="size-4" /></button>
       </div>
@@ -32,7 +33,8 @@ export function MachineDropup({ value, onChange }: { value: string; onChange: (v
           </button>
         ))}
       </div>
-    </div>
+      </>}
+    </SuggestionDropup>
   )
 }
 

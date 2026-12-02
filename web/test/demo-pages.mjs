@@ -16,12 +16,16 @@ try {
   await page.getByRole('dialog').getByRole('button', { name: '3', exact: true }).click()
   await page.getByText('npm test', { exact: false }).first().waitFor()
   await page.keyboard.press('Escape')
-  await page.getByRole('button', { name: 'Shared browser', exact: true }).click()
+  const toggleBrowser = async () => {
+    await page.getByRole('button', { name: 'More composer actions' }).click()
+    await page.getByRole('menuitem', { name: 'Shared browser', exact: true }).click()
+  }
+  await toggleBrowser()
   await page.waitForFunction(() => {
     const canvas = document.querySelector('canvas')
     return canvas?.getContext('2d')?.getImageData(0, 0, 1, 1).data[3] === 255
   })
-  await page.getByRole('button', { name: 'Shared browser', exact: true }).click()
+  await toggleBrowser()
   await page.locator('textarea').fill('What did you build?')
   await page.locator('textarea').press('Enter')
   await page.getByText('This is a scripted demo reply.', { exact: false }).waitFor()

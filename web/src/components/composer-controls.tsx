@@ -1,5 +1,5 @@
 import { useLocale } from "@/lib/i18n"
-import { Camera, Check, ChevronDown, Globe, Paperclip } from "lucide-react"
+import { Camera, Check, ChevronDown, Globe, Paperclip, Plus } from "lucide-react"
 import { Fragment, useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { toast } from "sonner"
@@ -25,11 +25,8 @@ const HARNESS_LOGO: Record<string, { src: string; label: string }> = {
 /** The runtime last picked under the home message box, until the saved defaults change. */
 const RUNTIME_KEY = "pi-group:runtime"
 
-const iconButton = "composer-icon grid size-10 shrink-0 place-items-center rounded hover:bg-accent disabled:opacity-50 lg:size-8 [&_svg]:size-[22px] lg:[&_svg]:size-[18px]"
-
 /**
- * The message box's buttons after the mention picker: attach, shared browser, camera, and the model
- * below the box. A model switch affects only the linked session, never creation defaults; the
+ * The message box's plus menu (attach, shared browser, camera) and the model picker below the box. A model switch affects only the linked session, never creation defaults; the
  * reasoning level is set in Settings. With `runtimes` (home), the model list covers every available
  * runtime, grouped under its logo, and picking one sets the runtime of the next session.
  */
@@ -161,13 +158,27 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
       </DropdownMenuContent>
     </DropdownMenu>, modelTarget)}
     <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { onCamera(Array.from(e.target.files ?? [])); e.target.value = "" }} />
-    <button type="button" disabled={disabled || !onAttach} className={iconButton} aria-label={tr("ui.attach-files-137135")} title={tr("ui.attach-files-or-paste-them-db43b2")} onClick={onAttach}><Paperclip /></button>
-    <button type="button" disabled={disabled || !browser} className={iconButton} data-active={browser?.shown} aria-label={tr("ui.shared-browser-faa48b")} title={browser ? "Shared browser: open your app or any page, pick elements to reference" : "The shared browser opens in agent sessions"} onClick={browser?.toggle}>
-      <span className="relative">
-        <Globe />
-        {browser?.live && <span className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full border-2 border-background bg-green-500" />}
-      </span>
-    </button>
-    <button type="button" disabled={disabled} className={iconButton} aria-label={tr("ui.take-photo-7ebd5d")} title={tr("ui.take-photo-7ebd5d")} onClick={() => camera.current?.click()}><Camera /></button>
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger asChild>
+        <button type="button" disabled={disabled} data-active={browser?.shown} className="composer-icon group relative grid size-10 shrink-0 place-items-center rounded-full hover:bg-accent focus-visible:ring-2 disabled:opacity-50 data-[state=open]:bg-accent lg:size-8" aria-label={tr("composer.moreActions")} title={tr("composer.moreActions")}>
+          <span className="grid place-items-center group-data-[state=open]:rotate-45 motion-safe:transition-transform motion-safe:duration-150">
+            <Plus className="size-[22px] lg:size-[18px]" />
+          </span>
+          {browser?.live && <span className="absolute top-1 right-1 size-2.5 rounded-full border-2 border-background bg-green-500" />}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" sideOffset={10} collisionPadding={8} className="z-[100] min-w-52 rounded-2xl p-1.5 [&_[role=menuitem]]:min-h-12 [&_[role=menuitem]]:gap-3 [&_[role=menuitem]]:rounded-lg [&_[role=menuitem]]:px-3 [&_[role=menuitem]]:text-base">
+        <DropdownMenuItem disabled={!onAttach} title={tr("ui.attach-files-or-paste-them-db43b2")} onSelect={onAttach}>
+          <Paperclip className="size-5" /> {tr("ui.attach-files-137135")}
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!browser} onSelect={browser?.toggle}>
+          <Globe className={cn("size-5", browser?.shown && "text-[var(--composer-active)]")} /> {tr("ui.shared-browser-faa48b")}
+          {browser?.live && <span className="ml-auto size-2 rounded-full bg-green-500" />}
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => camera.current?.click()}>
+          <Camera className="size-5" /> {tr("ui.take-photo-7ebd5d")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   </>
 }

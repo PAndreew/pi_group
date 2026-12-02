@@ -44,10 +44,49 @@ try {
     await page.getByRole('option', { name }).tap()
   }
 
-  const camera = page.getByRole('button', { name: 'Take photo' })
-  const chooser = page.waitForEvent('filechooser')
-  await camera.click()
-  await chooser
+  const more = page.getByRole('button', { name: 'More composer actions' })
+  const menu = page.getByRole('menu')
+  const composer = page.locator('[data-composer-box]')
+  await editor.fill('Check layout')
+  const [plusBox, editorBox, mentionBox, sendBox] = await Promise.all([more, editor, mention, send].map(el => el.boundingBox()))
+  assert.ok(plusBox.x < editorBox.x && editorBox.x < mentionBox.x && mentionBox.x < sendBox.x, 'plus and right actions flank the editor')
+  assert.equal(plusBox.y, sendBox.y, 'actions share a row')
+  assert.ok(await composer.evaluate(el => parseFloat(getComputedStyle(el).borderTopLeftRadius) >= 26), 'composer has pill-shaped ends')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.evaluate(() => {
+    window.menuFades = []
+    document.addEventListener('animationstart', event => {
+      if (event.target.matches('[data-slot="dropdown-menu-content"]')) window.menuFades.push(event.animationName)
+    })
+  })
+  const rotation = () => more.locator('svg').evaluate(el => getComputedStyle(el.parentElement).rotate)
+  assert.equal(await rotation(), 'none')
+  await more.press('Enter')
+  await menu.waitFor()
+  await page.waitForFunction(() => window.menuFades.includes('menu-fade-in'))
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('[aria-label="More composer actions"] svg').parentElement).rotate === '45deg')
+  assert.deepEqual(await menu.getByRole('menuitem').first().evaluate(el => [getComputedStyle(el).fontSize, getComputedStyle(el.querySelector('svg')).width]), ['16px', '20px'])
+  assert.equal(await menu.getAttribute('data-side'), 'top', 'actions open upward')
+  assert.deepEqual((await menu.getByRole('menuitem').allTextContents()).map(s => s.trim()), ['Attach files', 'Shared browser', 'Take photo'], 'action order')
+  await page.keyboard.press('Escape')
+  await menu.waitFor({ state: 'hidden' })
+  assert.ok(await more.evaluate(el => el === document.activeElement), 'Escape returns focus to the plus')
+  assert.ok(await page.evaluate(() => window.menuFades.includes('menu-fade-out')))
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await more.tap()
+  await menu.waitFor()
+  assert.equal(await menu.evaluate(el => getComputedStyle(el).animationName), 'none')
+  assert.equal(await rotation(), '45deg')
+  await more.tap()
+  await menu.waitFor({ state: 'hidden' })
+  assert.equal(await rotation(), 'none')
+  for (const [name, capture] of [['Attach files', null], ['Take photo', 'environment']]) {
+    await more.tap()
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), menu.getByRole('menuitem', { name }).tap()])
+    assert.equal(await chooser.element().getAttribute('capture'), capture)
+    await menu.waitFor({ state: 'hidden' })
+  }
+  await editor.fill('')
   await model.filter({ hasText: 'First model' }).click()
   await page.getByRole('menuitem', { name: 'Second model' }).click()
   assert.equal(await model.textContent(), 'Second model')
@@ -59,7 +98,7 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
 
   await editor.fill('Ask the agent')
-  assert.deepEqual(await submit(), { text: 'Ask the agent', pi: true, userIds: [], model: { provider: 'test', id: 'two' }, thinkingLevel: 'off' })
+  assert.deepEqual(await submit(), { text: 'Ask the agent', pi: true, userIds: [], harness: 'pi', model: { provider: 'test', id: 'two' }, thinkingLevel: 'off' })
 
   await editor.fill('Ask both people')
   await editor.press('Home')
@@ -74,6 +113,23 @@ try {
   await editor.press('Tab')
   await pick(/Beezy/)
   await editor.pressSequentially('Work together')
-  assert.deepEqual(await submit(), { text: 'Work together', pi: true, userIds: ['a'], model: { provider: 'test', id: 'two' }, thinkingLevel: 'off' })
+  assert.deepEqual(await submit(), { text: 'Work together', pi: true, userIds: ['a'], harness: 'pi', model: { provider: 'test', id: 'two' }, thinkingLevel: 'off' })
+  await page.setViewportSize({ width: 1360, height: 900 })
+  assert.ok((await composer.boundingBox()).width <= 672, 'the composer stays narrow on wide screens')
+  for (const name of ['More composer actions', 'Profile and settings', /^Switch project:/]) {
+    const trigger = page.getByRole('button', { name })
+    const backgrounds = []
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme })
+      await trigger.click()
+      await menu.waitFor()
+      const image = await menu.evaluate(el => getComputedStyle(el).backgroundImage)
+      assert.match(image, /^radial-gradient\(/, `${name}: radial highlight in ${colorScheme}`)
+      backgrounds.push(image)
+      await page.keyboard.press('Escape')
+      await menu.waitFor({ state: 'hidden' })
+    }
+    assert.notEqual(...backgrounds)
+  }
   console.log('PASS: home defaults to Beezy; @ inserts at the caret; touch and keyboard can pick multiple people and Beezy; camera and model controls work')
 } finally { await browser.close() }

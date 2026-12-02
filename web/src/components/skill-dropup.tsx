@@ -1,6 +1,7 @@
 import { useLocale } from "@/lib/i18n"
 import { X } from "lucide-react"
 import { useEffect, useState } from "react"
+import { SuggestionDropup } from "@/components/suggestion-dropup"
 import { api, type SessionTools } from "@/lib/api"
 
 /** Skill suggestions for the direct-session composer; dismissal never changes the draft. */
@@ -20,11 +21,9 @@ export function SkillDropup({ value, sessionKey, onChange }: { value: string; se
   const match = /(^|\s)\/([^\s/]*)$/.exec(value)
   const query = match?.[2].replace(/^skill:/, "").toLowerCase() ?? ""
   const skills = match ? resources.filter((r) => r.kind === "skill" && r.name.toLowerCase().includes(query)) : []
-  if (!match || dismissed === value || !skills.length) return null
-
   return (
-    <div
-      data-suggestions className="absolute bottom-full left-0 z-20 mb-1 flex max-h-64 w-full flex-col rounded-md border bg-[var(--composer-background)] text-[var(--composer-foreground)] shadow-md"
+    <SuggestionDropup
+      className="max-w-none"
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.preventDefault()
@@ -32,6 +31,7 @@ export function SkillDropup({ value, sessionKey, onChange }: { value: string; se
         }
       }}
     >
+      {match && dismissed !== value && skills.length > 0 && <>
       <div className="flex shrink-0 justify-end px-1 pt-1">
         <button type="button" aria-label={tr("ui.dismiss-skill-suggestions-d81a23")} className="rounded p-1.5 hover:bg-accent" onClick={() => setDismissed(value)}>
           <X className="size-4" />
@@ -50,6 +50,7 @@ export function SkillDropup({ value, sessionKey, onChange }: { value: string; se
         </button>
       ))}
       </div>
-    </div>
+      </>}
+    </SuggestionDropup>
   )
 }

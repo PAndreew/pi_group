@@ -33,12 +33,13 @@ function useIdle(ms: number) {
 }
 
 /**
- * The one message box every screen uses: the text area (`children`) above a row with mentions
- * at the left, send or pause at the right, and the
- * controls spread evenly between them. Files or images pasted anywhere in it go to `onFiles`.
+ * The shared message box: tools on the left, editor in the middle, mention and send on the right.
+ * Files or images pasted anywhere in it go to `onFiles`.
  */
 export function ComposerBox({
   children,
+  editor,
+  preview,
   onMention,
   controls,
   onSend,
@@ -51,6 +52,8 @@ export function ComposerBox({
   dictationHint,
 }: {
   children: React.ReactNode
+  editor: React.ReactNode
+  preview?: React.ReactNode
   onMention: () => void
   controls?: React.ReactNode
   onSend: () => void
@@ -76,7 +79,7 @@ export function ComposerBox({
       onInputCapture={poke}
       onKeyDownCapture={poke}
       onCompositionUpdateCapture={poke}
-      className="relative min-w-0 rounded-[18px] bg-muted shadow-[0_2px_8px_rgba(0,0,0,0.12)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.4)]"
+      className="relative mx-auto w-full max-w-2xl min-w-0 rounded-[28px] shadow-[0_2px_8px_rgba(0,0,0,0.12)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.4)]"
       onPaste={(e) => {
         const files = Array.from(e.clipboardData.files)
         if (!files.length || !onFiles) return
@@ -85,16 +88,18 @@ export function ComposerBox({
       }}
     >
       {children}
-      <div className="flex items-center gap-1 p-2">
-        <button type="button" className="composer-icon grid size-10 shrink-0 place-items-center rounded hover:bg-accent disabled:opacity-50 lg:size-8" aria-label={t("composer.mention")} title={t("composer.mention")} disabled={sending} onPointerDown={(e) => e.preventDefault()} onClick={onMention}>
+      <div className="flex items-end gap-1 p-1.5">
+        {controls}
+        {editor}
+        <button type="button" className="composer-icon grid size-10 shrink-0 place-items-center rounded-full hover:bg-accent focus-visible:ring-2 disabled:opacity-50 lg:size-8" aria-label={t("composer.mention")} title={t("composer.mention")} disabled={sending} onPointerDown={(e) => e.preventDefault()} onClick={onMention}>
           <AtSign className={ICON} />
         </button>
-        <div className="flex min-w-0 flex-1 items-center justify-evenly">{controls}</div>
-        <Button className={`${dictate ? recording ? "bg-transparent text-red-500 hover:bg-red-500/10 hover:text-red-500" : "bg-transparent text-blue-500 hover:bg-blue-500/10 hover:text-blue-500" : "composer-send"} size-10 shrink-0 disabled:opacity-35 lg:size-8 [&_svg]:size-[22px] lg:[&_svg]:size-[18px]`} size="icon" onClick={dictate ? onDictate : onStop ?? onSend} disabled={preparing || (!dictate && !onStop && (sending || !canSend))} aria-label={label} title={dictationHint || label} data-dictation-state={dictate ? dictationPhase : undefined}>
+        <Button className={`${dictate ? recording ? "bg-transparent text-red-500 hover:bg-red-500/10 hover:text-red-500" : "bg-transparent text-blue-500 hover:bg-blue-500/10 hover:text-blue-500" : "composer-send"} size-10 shrink-0 rounded-full disabled:opacity-35 lg:size-8 [&_svg]:size-[22px] lg:[&_svg]:size-[18px]`} size="icon" onClick={dictate ? onDictate : onStop ?? onSend} disabled={preparing || (!dictate && !onStop && (sending || !canSend))} aria-label={label} title={dictationHint || label} data-dictation-state={dictate ? dictationPhase : undefined}>
           {/* An explicit size: Button otherwise shrinks unsized icons below the other composer icons. */}
           {dictate ? preparing ? <LoaderCircle className={`${ICON} animate-spin`} /> : recording ? <Square className={`${ICON} animate-pulse`} /> : <AudioLines className={ICON} /> : onStop ? <Pause className={`${ICON} pause-shimmer`} /> : <SendHorizontal className={ICON} />}
         </Button>
       </div>
+      {preview}
       {dictationHint && <p role="status" aria-live="polite" className="px-3 pb-2 text-xs text-muted-foreground">{dictationHint}</p>}
     </div>
     <div data-model-picker className="flex min-w-0 justify-center" />

@@ -69,12 +69,16 @@ $$`
     await route.fulfill({ json: body })
   })
   const base = process.env.TEST_URL || 'http://127.0.0.1:15173'
-  const globe = page.getByRole('button', { name: 'Shared browser', exact: true })
+  const more = page.getByRole('button', { name: 'More composer actions' })
+  const toggleBrowser = async () => {
+    await more.click()
+    await page.getByRole('menuitem', { name: 'Shared browser', exact: true }).click()
+  }
   const tools = page.getByRole('navigation', { name: 'Browser tools' })
   const address = page.getByRole('textbox', { name: 'URL or search keyword' })
   for (const route of ['c=c', 's=s']) {
     await page.goto(`${base}/#${route}`)
-    await globe.click()
+    await toggleBrowser()
     await address.waitFor()
     const top = await tools.boundingBox()
     const bottom = await address.boundingBox()
@@ -90,10 +94,10 @@ $$`
     }
     await tools.getByRole('button', { name: 'Hide browser' }).click()
     await tools.waitFor({ state: 'hidden' })
-    assert.equal(await globe.isVisible(), true)
+    assert.equal(await more.isVisible(), true)
   }
   const openBrowser = async () => {
-    await globe.click()
+    await toggleBrowser()
     await page.getByRole('button', { name: 'Ask about this page' }).waitFor()
   }
   const bubble = page.getByRole('region', { name: 'Browser answer' })

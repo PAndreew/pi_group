@@ -44,7 +44,7 @@ try {
 
   for (const hash of ['', '#c=test']) {
     await page.goto(`${base}/${hash}`)
-    await composer.getByRole('button', { name: 'Attach files', exact: true }).waitFor()
+    await composer.getByRole('button', { name: 'More composer actions', exact: true }).waitFor()
     await fileInput.setInputFiles([image, sheet])
     await thumb.waitFor()
     await removeSheet.waitFor()

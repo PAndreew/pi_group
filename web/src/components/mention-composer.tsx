@@ -6,6 +6,7 @@ import { AuthorAvatar } from "@/components/author-avatar"
 import { MachineOption } from "@/components/machine-dropup"
 import { ComposerBox } from "@/components/composer-box"
 import { Markdown } from "@/components/markdown"
+import { SuggestionDropup } from "@/components/suggestion-dropup"
 import { SuggestionHeader } from "@/components/suggestion-header"
 import { Textarea } from "@/components/ui/textarea"
 import { DraftVaultDialog } from "@/components/vault-dialog"
@@ -33,6 +34,8 @@ export interface ParsedMessage {
 /** When unwrapping a folder pill, keep its spaces inside the editable token. */
 const NBSP = "\u00a0"
 const MENTION = /(^|\s)@([\w.-]+)/g
+const PLACEHOLDER_HINTS = ["composer.placeholder", "composer.placeholderMentions", "composer.placeholderFiles"] as const
+const HINT_INTERVAL_MS = 5000
 
 let directory: Promise<Person[]> | undefined
 const people = () => (directory ??= api.directory().then((d) => d.users, () => { directory = undefined; return [] }))
@@ -107,6 +110,17 @@ export function MentionComposer({
 }) {
   const { t: tr } = useLocale()
   const selectedFolder = folderSelection?.value
+  const showHints = !value && !selectedFolder
+  const hintCount = hash === "off" || (hash === "folder" && !folderSelection) ? 2 : PLACEHOLDER_HINTS.length
+  const [hint, setHint] = useState(0)
+  useEffect(() => {
+    if (!showHints) {
+      setHint(0)
+      return
+    }
+    const timer = window.setInterval(() => setHint((current) => (current + 1) % hintCount), HINT_INTERVAL_MS)
+    return () => window.clearInterval(timer)
+  }, [showHints, hintCount])
   const input = useRef<HTMLTextAreaElement>(null)
   const submitting = useRef(false)
   const renderedDraft = useDeferredValue(value)
@@ -264,22 +278,10 @@ export function MentionComposer({
   const suggestions = token?.trigger === "@" && eligiblePeople ? options.filter((s) => s.kind !== "person" || eligiblePeople(s.person)) : options
   const open = Boolean(token) && suggestions.length > 0
 
-  return (
+  const aboveEditor = (
     <>
-    <ComposerBox
-      onMention={addMention}
-      controls={controls}
-      onDictate={editing ? undefined : dictation.click}
-      dictationPhase={dictation.phase}
-      dictationHint={value.trim() && dictation.phase === 'loading' ? undefined : dictation.hint}
-      onFiles={onFiles}
-      onStop={onStop}
-      onSend={() => void submit()}
-      canSend={canSend}
-      sending={busy}
-    >
-      {open && (
-        <div data-suggestions className="absolute bottom-full left-0 z-[100] mb-1 flex max-h-64 w-full max-w-sm flex-col rounded-md border bg-[var(--composer-background)] text-[var(--composer-foreground)] shadow-md" style={token?.trigger === "@" ? { maxHeight: "clamp(5rem, calc(var(--app-height, 100dvh) - 9rem), 16rem)" } : undefined} onPointerDown={(e) => e.preventDefault()}>
+      <SuggestionDropup className="z-[100]" style={{ maxHeight: token?.trigger === "@" ? "clamp(5rem, calc(var(--app-height, 100dvh) - 9rem), 16rem)" : undefined }} onPointerDown={(e) => e.preventDefault()}>
+        {open && <>
         <SuggestionHeader title={token?.trigger === "@" ? tr("composer.mentionSomeone") : token?.trigger === "$" ? tr("composer.chooseFolder") : undefined} dismissLabel={tr("ui.dismiss-suggestions-ce900c")} onDismiss={() => setToken(undefined)} />
         {/* Rows scrolled past the edges fade out, like the chat list. */}
         <ul className="chat-scroll-fade min-h-0 flex-1 overflow-y-auto px-1 py-2" role="listbox">
@@ -322,12 +324,15 @@ export function MentionComposer({
             </li>
           ))}
         </ul>
-        </div>
-      )}
+        </>}
+      </SuggestionDropup>
       {children}
-      <div className="relative min-w-0 px-3">
+    </>
+  )
+  const editor = (
+      <div className="relative min-w-0 flex-1 px-1">
       {selectedFolder && (
-        <div ref={pill} className="absolute top-3 left-3 z-10 flex h-5 max-w-[50%] items-center">
+        <div ref={pill} className="absolute top-2.5 left-1 z-10 flex h-5 max-w-[50%] items-center lg:top-1.5">
           <button type="button" aria-label={`Remove folder ${selectedFolder}`} title={`Remove folder /${selectedFolder}`} className="inline-flex h-5 max-w-full items-center gap-1 rounded-full border bg-background px-2 text-xs leading-none hover:bg-accent" onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => { folderSelection?.onChange(undefined); setToken(undefined); input.current?.focus() }}>
             <Folder className="size-3 shrink-0" />
             <span className="truncate">{selectedFolder}</span>
@@ -338,12 +343,13 @@ export function MentionComposer({
       <Textarea
         ref={input}
         value={value}
-        placeholder={selectedFolder ? "" : tr("composer.placeholder")}
+        aria-label={tr("composer.placeholder")}
+        placeholder={selectedFolder ? "" : tr(PLACEHOLDER_HINTS[showHints ? hint % hintCount : 0])}
         rows={1}
         spellCheck={false}
         autoComplete="off"
         style={indent ? { textIndent: indent } : undefined}
-        className="max-h-48 min-h-12 w-full min-w-0 resize-none border-0 px-0 shadow-none focus-visible:ring-0 py-3"
+        className="max-h-48 min-h-10 w-full min-w-0 resize-none border-0 px-0 py-2 leading-6 shadow-none focus-visible:ring-0 lg:min-h-8 lg:py-1"
         onChange={(e) => sync(e.target.value, e.target.selectionStart)}
         onSelect={(e) => setToken(tokenAt(e.currentTarget.value, e.currentTarget.selectionStart))}
         onBlur={() => setToken(undefined)}
@@ -366,7 +372,7 @@ export function MentionComposer({
               e.preventDefault()
               const next = (index + (e.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length
               setIndex(next)
-              e.currentTarget.closest("[data-composer-box]")?.querySelectorAll('[role="option"]')[next]?.scrollIntoView({ block: "nearest" })
+              e.currentTarget.closest("[data-composer-box]")?.querySelectorAll('[data-suggestions][data-state="open"] [role="option"]')[next]?.scrollIntoView({ block: "nearest" })
               return
             }
             if (e.key === "Enter" || e.key === "Tab") {
@@ -386,10 +392,30 @@ export function MentionComposer({
           }
         }}
       />
-      {value.trim() && renderedDraft.trim() && (
-        <Markdown mode="draft" text={redactDraftSecrets(renderedDraft)} className="max-h-[min(9rem,25dvh)] overflow-auto rounded-md border bg-background px-3 py-2 text-sm empty:hidden" />
-      )}
       </div>
+  )
+
+  return (
+    <>
+    <ComposerBox
+      onMention={addMention}
+      controls={controls}
+      editor={editor}
+      preview={value.trim() && renderedDraft.trim() && (
+        <div className="px-3 pb-2 not-has-[.prose-pi:not(:empty)]:hidden">
+          <Markdown mode="draft" text={redactDraftSecrets(renderedDraft)} className="max-h-[min(9rem,25dvh)] overflow-auto rounded-xl border bg-background px-3 py-2 text-sm" />
+        </div>
+      )}
+      onDictate={editing ? undefined : dictation.click}
+      dictationPhase={dictation.phase}
+      dictationHint={value.trim() && dictation.phase === 'loading' ? undefined : dictation.hint}
+      onFiles={onFiles}
+      onStop={onStop}
+      onSend={() => void submit()}
+      canSend={canSend}
+      sending={busy}
+    >
+      {aboveEditor}
     </ComposerBox>
     {guard.candidate && <DraftVaultDialog candidate={guard.candidate} onClose={guard.close} onSaved={guard.saved} />}
     </>

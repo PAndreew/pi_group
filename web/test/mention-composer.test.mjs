@@ -29,6 +29,7 @@ test('participant routing preserves Markdown spacing and indentation', () => {
 })
 
 test('suggestion surface uses opaque composer background and foreground', () => {
-  assert.match(source, /bg-\[var\(--composer-background\)\] text-\[var\(--composer-foreground\)\]/)
+  const dropup = readFileSync(new URL('../src/components/suggestion-dropup.tsx', import.meta.url), 'utf8')
+  assert.match(dropup, /bg-\[var\(--composer-background\)\] text-\[var\(--composer-foreground\)\]/)
   assert.match(source, /token.query.startsWith\("skill:"\)/)
 })
