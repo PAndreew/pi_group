@@ -268,7 +268,7 @@ function RunView({
   const rawUserText = run.user ? messageText(run.user.content) : ""
   const { body: userText, memory } = splitProjectMemory(rawUserText)
   const answerText = run.answer
-  const answerMessage = run.steps.at(-1)?.message
+  const answerMessage = run.answerMessage
   const user = run.user
   return (
     <div className="space-y-2" id={sourceId}>

@@ -27,9 +27,9 @@ export function claudeAccountEnv(id: string) {
 	return { ...claudeEnv(), HOME: dir, XDG_CONFIG_HOME: dir, XDG_DATA_HOME: dir, XDG_RUNTIME_DIR: undefined, DBUS_SESSION_BUS_ADDRESS: undefined, CLAUDE_CONFIG_DIR: dir,
 		...(process.platform === "win32" ? { USERPROFILE: dir } : {}) };
 }
-export async function claudeConnected(binary: string, env: NodeJS.ProcessEnv, cwd: string) {
+export async function claudeConnected(binary: string, env: NodeJS.ProcessEnv, cwd: string, binaryArgs: string[] = []) {
 	try {
-		const { stdout } = await promisify(execFile)(binary, ["auth", "status", "--json"], { cwd, env, timeout: 8000, maxBuffer: 32_768 });
+		const { stdout } = await promisify(execFile)(binary, [...binaryArgs, "auth", "status", "--json"], { cwd, env, timeout: 8000, maxBuffer: 32_768 });
 		const auth = JSON.parse(stdout);
 		return auth.loggedIn === true && auth.authMethod === "claude.ai" && ["pro", "max", "max_5x", "max_20x"].includes(auth.subscriptionType);
 	} catch { return false; }

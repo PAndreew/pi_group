@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, promises as fs } from "node:fs";
 import path from "node:path";
@@ -18,6 +18,26 @@ const readOnly = ["Read", "Glob", "Grep"];
 const tools = [...readOnly, "Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "TodoWrite"];
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const RETRY = "I switched you to manual mode. Retry the step that was blocked; I will approve or deny it.";
+/** After its result the CLI should exit by itself; past this it is waiting on background shells and is stopped. */
+const EXIT_GRACE_MS = 3000;
+const delay = (ms: number) => new Promise<void>(resolve => { setTimeout(resolve, ms).unref(); });
+const alive = (child: ChildProcess) => child.exitCode === null && child.signalCode === null;
+
+/**
+ * Stops the CLI and every process it started (background shells included), so none keeps the turn alive.
+ * Off Windows the CLI leads its own process group; on Windows taskkill walks the tree while the CLI still runs.
+ */
+function killTree(child: ChildProcess, force = false) {
+	if (!child.pid) return;
+	if (process.platform === "win32") {
+		if (!alive(child)) return;
+		execFile("taskkill", ["/PID", String(child.pid), "/T", "/F"], { windowsHide: true, timeout: 10_000 }, (error) => {
+			if (error && alive(child)) child.kill();
+		});
+		return;
+	}
+	try { process.kill(-child.pid, force ? "SIGKILL" : "SIGTERM"); } catch { if (alive(child)) child.kill(force ? "SIGKILL" : "SIGTERM"); }
+}
 
 /**
  * Auto: Claude Code's own classifier decides, and whatever would need a person is refused and reported as a
@@ -72,7 +92,7 @@ class ClaudeSession extends LiveSessionBase {
 	private stop?: () => void;
 	private done?: Promise<void>;
 	private decide?: { id: string; resolve: (decision: PermissionDecision) => void };
-	constructor(private data: Transcript, private file: string, private binary: string) {
+	constructor(private data: Transcript, private file: string, private binary: string, private binaryArgs: string[] = []) {
 		super(data.id, data.cwd);
 		this.state.messages = data.messages;
 		this.state.name = data.name;
@@ -148,6 +168,7 @@ class ClaudeSession extends LiveSessionBase {
 		let timer: NodeJS.Timeout | undefined;
 		let failure: string | undefined;
 		let gotResult = false;
+		let child: ChildProcess | undefined;
 		const partial: RecordValue[] = [];
 		const seen = new Set<string>();
 		const toolNames = new Map<string, string>();
@@ -167,31 +188,45 @@ class ClaudeSession extends LiveSessionBase {
 			const endpoint = await claudeEndpointEnv(this.data.ownerId).catch(() => undefined);
 			const env = { ...claudeAccountEnv(this.data.ownerId), ...endpoint };
 			// Without a chosen endpoint, fail closed rather than accidentally running on a console/API-key login.
-			const connected = endpoint !== undefined || await claudeConnected(this.binary, env, this.cwd);
+			const connected = endpoint !== undefined || await claudeConnected(this.binary, env, this.cwd, this.binaryArgs);
 			if (stopped) return;
 			if (!connected) {
 				failure = "Claude Code needs a Pro or Max subscription login or a custom endpoint. Open your avatar menu → Harness login.";
 				return;
 			}
-			const child = spawn(this.binary, claudeArgs(this.data.resume, mode, this.data.claudeModel), { cwd: this.cwd, env, stdio: "pipe" });
+			// Its own process group (off Windows), so a stop reaches the shells it starts too.
+			const proc = child = spawn(this.binary, [...this.binaryArgs, ...claudeArgs(this.data.resume, mode, this.data.claudeModel)],
+				{ cwd: this.cwd, env, stdio: "pipe", detached: process.platform !== "win32", windowsHide: true });
+			// "exit", not "close": a background process that inherited the pipes would hold "close" off indefinitely.
 			const exit = new Promise<number | null>(resolve => {
-				child.once("error", () => { failure = "Could not start Claude Code."; });
-				child.once("close", resolve);
+				proc.once("error", () => { failure = "Could not start Claude Code."; resolve(null); });
+				proc.once("exit", resolve);
 			});
+			const lines = createInterface({ input: proc.stdout, crlfDelay: Infinity });
+			const end = async (grace: number) => {
+				proc.stdin.end();
+				if (alive(proc)) await Promise.race([exit, delay(grace)]);
+				if (alive(proc)) {
+					killTree(proc);
+					timer = setTimeout(() => { if (alive(proc)) killTree(proc, true); }, 2000);
+					timer.unref();
+				}
+				const code = await Promise.race([exit, delay(5000).then(() => null)]);
+				proc.stdout.destroy();
+				proc.stderr.destroy();
+				return code;
+			};
 			this.stop = () => {
 				if (stopped) return;
 				stopped = true;
 				this.decide?.resolve("deny");
-				child.kill("SIGTERM");
-				timer = setTimeout(() => child.kill("SIGKILL"), 2000);
-				timer.unref();
+				lines.close(); // Ends the read loop even if a stray process keeps the pipe open.
 			};
-			child.stderr.resume(); // Never echo raw diagnostics or credentials to chat.
-			child.stdin.on("error", () => {});
+			proc.stderr.resume(); // Never echo raw diagnostics or credentials to chat.
+			proc.stdin.on("error", () => {});
 			// stdin stays open for the turn: permission answers go back on it. The result closes it.
-			const send = (message: object) => { if (child.stdin.writable) child.stdin.write(`${JSON.stringify(message)}\n`); };
+			const send = (message: object) => { if (proc.stdin.writable) proc.stdin.write(`${JSON.stringify(message)}\n`); };
 			send({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, session_id: "" });
-			const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
 			try {
 				for await (const line of lines) {
 					if (stopped) continue;
@@ -260,7 +295,6 @@ class ClaudeSession extends LiveSessionBase {
 						this.emitStatus();
 					} else if (event.type === "result") {
 						gotResult = true;
-						child.stdin.end();
 						const denied = Array.isArray(event.permission_denials) ? obj(event.permission_denials[0]) : undefined;
 						if (mode === "auto" && denied?.tool_name) {
 							const tool = String(denied.tool_name);
@@ -273,27 +307,29 @@ class ClaudeSession extends LiveSessionBase {
 						} else {
 							failure = undefined;
 						}
+						// The result ends the turn. The CLI may linger on background shells it started; it must not hold the turn.
+						break;
 					}
 				}
 			} finally {
-				if (!gotResult && !stopped && child.exitCode === null && child.signalCode === null) {
-					child.kill("SIGTERM");
-					timer = setTimeout(() => child.kill("SIGKILL"), 2000);
-					timer.unref();
-				}
-				const code = await exit;
-				if (!gotResult || code !== 0) failure ??= "Claude Code exited without completing the turn. Check the CLI version and login on the Beezy host.";
+				await end(gotResult ? EXIT_GRACE_MS : 0);
+				// After a result, a CLI stopped for lingering is not a failure.
+				if (!gotResult && !stopped) failure ??= "Claude Code exited without completing the turn. Check the CLI version and login on the Beezy host.";
 			}
 		} catch {
 			failure ??= "Beezy could not process the Claude Code response.";
 		} finally {
 			clearTimeout(timer);
+			if (child && alive(child)) killTree(child, true);
 			this.stop = undefined;
+			// Whatever was still streaming when Stop was pressed is kept, as pi keeps a stopped answer.
+			const streamed = (this.state.partial?.content as RecordValue[] | undefined ?? []).filter(block => block.type === "text" || block.type === "thinking");
 			this.state.partial = null;
 			this.partialChanged(true);
 			for (const [id, name] of toolNames) this.pushMessage({ role: "toolResult", toolCallId: id, toolName: name, isError: true,
 				content: [textBlock(stopped ? "Stopped" : "No tool result received")], timestamp: Date.now() });
-			if (stopped) this.pushMessage({ role: "assistant", content: [], stopReason: "aborted", timestamp: Date.now() });
+			// A stop after the result (the CLI lingering) leaves a finished turn, not an interrupted one.
+			if (stopped && !gotResult) this.pushMessage({ role: "assistant", content: streamed, stopReason: "aborted", timestamp: Date.now() });
 			try { await this.persist(); } catch { failure = "Beezy could not save the Claude Code transcript."; }
 			this.state.runningTools = [];
 			if (failure && !stopped) this.notice("error", failure);
@@ -323,7 +359,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 	readonly description = "Private Claude Code sessions on your subscription or your own endpoint, in auto or manual permission mode.";
 	readonly durable = false;
 	private sessions = new Map<string, ClaudeSession>();
-	constructor(private root = path.join(config.dataDir, "claude-code"), private binary = claudeBinary) {}
+	/** `binaryArgs` go before the CLI's own arguments, e.g. a script when `binary` is an interpreter. */
+	constructor(private root = path.join(config.dataDir, "claude-code"), private binary = claudeBinary, private binaryArgs: string[] = []) {}
 	async init() {}
 	async available(): Promise<{ ok: boolean; reason?: string }> {
 		if (!path.isAbsolute(this.binary)) return { ok: false, reason: "Set BEEZY_CLAUDE_BINARY to the absolute CLI path" };
@@ -355,7 +392,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 	live(id: string) { return this.sessions.get(id); }
 	liveSessions() { return [...this.sessions.values()]; }
 	private attach(data: Transcript) {
-		const live = new ClaudeSession(data, this.file(data.id, data.cwd), this.binary);
+		const live = new ClaudeSession(data, this.file(data.id, data.cwd), this.binary, this.binaryArgs);
 		this.sessions.set(data.id, live);
 		live.onClosed = () => { this.sessions.delete(data.id); };
 		return live;
@@ -371,7 +408,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 		if (!options.ownerId) throw new HttpError(403, "Claude Code requires a session owner");
 		const available = await this.available();
 		if (!available.ok) throw new HttpError(503, available.reason ?? "Claude Code unavailable");
-		if (!await claudeEndpointEnv(options.ownerId) && !await claudeConnected(this.binary, claudeAccountEnv(options.ownerId), cwd)) throw new HttpError(409, "Connect Claude Code or choose a custom endpoint in your avatar menu → Harness login first");
+		if (!await claudeEndpointEnv(options.ownerId) && !await claudeConnected(this.binary, claudeAccountEnv(options.ownerId), cwd, this.binaryArgs)) throw new HttpError(409, "Connect Claude Code or choose a custom endpoint in your avatar menu → Harness login first");
 		const now = new Date().toISOString();
 		const models = await claudeModels(options.ownerId);
 		const picked = options.model?.provider === CLAUDE_CODE ? options.model.id : undefined;

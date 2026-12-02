@@ -23,6 +23,8 @@ export interface Run {
   steps: Step[]
   /** Text of the run's last step when it is a plain answer: shown under the strip. */
   answer?: string
+  /** The message holding `answer`. */
+  answerMessage?: AgentMessage
   answerStreaming: boolean
   running: boolean
 }
@@ -173,9 +175,12 @@ export function buildRuns(messages: AgentMessage[], live: Live): Run[] {
   const last = runs.at(-1)
   if (last) last.running = live.running
   for (const r of runs) {
-    const tail = r.steps.at(-1)
+    // A stop after the answer adds an "Interrupted" step; the answer above it still shows.
+    const end = r.steps.at(-1)
+    const tail = end?.kind === "error" && end.message?.stopReason === "aborted" ? r.steps.at(-2) : end
     if (tail?.kind === "text" && tail.text) {
       r.answer = tail.text
+      r.answerMessage = tail.message
       r.answerStreaming = tail.status === "running"
     }
   }

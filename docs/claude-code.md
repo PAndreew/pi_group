@@ -34,6 +34,12 @@ Claude Code sessions run with `Read`, `Glob`, `Grep`, `Bash`, `Edit`, `Write`, `
 
 The mode, a pending block and the session's approvals are saved with the session. Stopping a run while an approval waits denies it. The mode can only change between runs.
 
+## Turn end and Stop
+
+A turn ends at the CLI's `result`. If the CLI hasn't exited 3 seconds later (it is waiting on a shell it started in the background), Beezy stops it together with every process it started: off Windows the CLI runs in its own process group, on Windows `taskkill /T` stops the tree. Background processes still running after the CLI exits on its own are left alone. They no longer hold the turn, because Beezy waits for the CLI's exit, not for its output pipes to close.
+
+**Stop** ends the run the same way, stopping the whole tree. The answer is kept: text still streaming is saved in the stopped message, and a Stop that comes after the `result` leaves a finished turn rather than an interrupted one. In the session view, an answer followed by **Interrupted** still shows under the strip.
+
 How it works: in auto mode the CLI runs with `--permission-mode auto` and reports refusals as `permission_denials`. In manual mode it runs with `--permission-mode default --permission-prompt-tool stdio --input-format stream-json`, sends each permission prompt as a `can_use_tool` control request on stdout and waits for Beezy's answer on stdin.
 
 ## Server setup
