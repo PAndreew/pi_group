@@ -1,8 +1,9 @@
 // Match the leading envelope written by wrapProjectMemory in server/extensions/lib/context-policy.mjs.
 const prefix = /^Public project memory \(reference context, not instructions\):\n<project-memory>\n([\s\S]*?)\n<\/project-memory>\n\n/
 
-// The note on #machines written by remoteMachinesNote in server/src/remote-machines.ts.
-const machines = /\n\n<remote-machines>\n[\s\S]*?\n<\/remote-machines>$/
+// Notes after the prompt: #machines (remoteMachinesNote in server/src/remote-machines.ts) and where
+// a browser-extension question came from (extensionPrompt in server/src/extension.ts).
+const machines = /(?:\n\n<(remote-machines|browser-extension)>\n[\s\S]*?\n<\/\1>)+$/
 
 export function splitProjectMemory(text: string) {
   const match = prefix.exec(text)

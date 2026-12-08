@@ -21,6 +21,8 @@ export interface ElementRef {
 }
 
 const HEADER = "Referenced page elements (picked in the shared browser):"
+/** Picks sent from the browser extension (server/src/extension.ts), in the same format. */
+const HEADERS = [HEADER, "Referenced page elements (picked in the user's own browser):"]
 
 export function refLabel(ref: ElementRef) {
   const first = ref.elements[0]
@@ -63,9 +65,9 @@ export interface ReferencePage {
 /** Read the persisted prompt format (including older messages) without changing what the agent sees. */
 export function splitBrowserRefs(text: string): { text: string; pages: ReferencePage[] } {
   const unchanged = { text, pages: [] }
-  if (!text.includes(HEADER)) return unchanged
+  if (!HEADERS.some((header) => text.includes(header))) return unchanged
   const paragraphs = text.split(/\r?\n\r?\n/)
-  const index = paragraphs.findLastIndex((part) => part.split(/\r?\n/, 1)[0] === HEADER)
+  const index = paragraphs.findLastIndex((part) => HEADERS.includes(part.split(/\r?\n/, 1)[0]))
   if (index < 0) return unchanged
 
   const pages = new Map<string, ReferencePage>()

@@ -46,6 +46,8 @@ app.disable("x-powered-by");
 app.set("trust proxy", "loopback");
 app.use((_req, res, next) => {
 	res.setHeader("X-Frame-Options", "SAMEORIGIN");
+	// Browsers that know frame-ancestors ignore X-Frame-Options; it also admits the extension's side panel.
+	res.setHeader("Content-Security-Policy", `frame-ancestors 'self' ${config.extensionOrigins.join(" ")}`);
 	res.setHeader("Referrer-Policy", "same-origin");
 	next();
 });

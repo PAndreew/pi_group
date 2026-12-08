@@ -35,3 +35,17 @@ test('keeps ordinary or malformed text as written', () => {
   const text = 'Referenced page elements (picked in the shared browser):\nThese are my own notes.'
   assert.deepEqual(splitBrowserRefs(text), { text, pages: [] })
 })
+
+test('picks sent from the browser extension show as cards too', () => {
+  const text = [
+    'Make it blue',
+    '',
+    "Referenced page elements (picked in the user's own browser):",
+    '1. On http://localhost:5173/ (Shop):',
+    '   - `#save` "Save" (component Toolbar, source src/Toolbar.tsx:12) at 10,20 80×30',
+    '     `<button id="save">Save</button>`',
+  ].join('\n')
+  const result = splitBrowserRefs(text)
+  assert.equal(result.text, 'Make it blue')
+  assert.deepEqual(result.pages, [{ url: 'http://localhost:5173/', title: 'Shop', picks: [{ screenshot: undefined, elements: [{ selector: '#save', text: 'Save', origin: 'component Toolbar, source src/Toolbar.tsx:12', bounds: '10,20 80×30' }] }] }])
+})

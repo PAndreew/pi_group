@@ -60,6 +60,12 @@ export const config = {
 	/** Separately deployed secret vault (vault/); both must be set for the vault UI and agent tools. */
 	vaultUrl: process.env.VAULT_URL ?? (process.env.VAULT_TOKEN ? "http://127.0.0.1:8790" : ""),
 	vaultToken: process.env.VAULT_TOKEN ?? "",
+	/**
+	 * Browser extension pages that may show the app in a frame (the extension's side panel). The
+	 * extension in extension/ has a fixed ID through the key in its manifest; add others, e.g. a store
+	 * build, comma-separated in EXTENSION_ORIGINS.
+	 */
+	extensionOrigins: ["chrome-extension://kjfklifldbgokchceodboicinnfelnmk", ...(process.env.EXTENSION_ORIGINS ?? "").split(",").map((o) => o.trim()).filter((o) => /^(chrome|moz)-extension:\/\/[a-z0-9-]+$/i.test(o))],
 	webDist: path.resolve(env("WEB_DIST", path.join(import.meta.dirname, "..", "..", "web", "dist"))),
 };
 

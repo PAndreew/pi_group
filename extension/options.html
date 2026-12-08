@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Beezy extension settings</title>
+  <style>
+    body { font: 14px/1.5 ui-sans-serif, system-ui, sans-serif; color: #1c1917; background: #fffdf8; max-width: 640px; margin: 32px auto; padding: 0 20px; }
+    @media (prefers-color-scheme: dark) { body { color: #f5f5f4; background: #1c1917; } input, textarea { color: inherit; } }
+    h1 { font-size: 20px; }
+    label { display: grid; gap: 4px; margin: 16px 0; font-weight: 600; }
+    small { font-weight: 400; color: #78716c; }
+    input, textarea { font: inherit; padding: 7px 10px; border: 1px solid #d6d3d1; border-radius: 8px; background: transparent; }
+    textarea { min-height: 90px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+    button { font: inherit; padding: 7px 16px; border-radius: 8px; border: 0; background: #f59e0b; color: #1c1917; font-weight: 600; cursor: pointer; }
+    .status { margin-top: 12px; }
+    .ok { color: #15803d; } .bad { color: #b91c1c; }
+    kbd { border: 1px solid #d6d3d1; border-radius: 4px; padding: 0 4px; font-size: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Beezy extension</h1>
+  <p>Pick things on any page and ask your Beezy agent about them: click the toolbar button or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>. The agent answers in a bubble on the page and makes changes in its own environment; it never controls your tabs. <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> opens Beezy in the side panel.</p>
+  <form>
+    <label>Beezy address
+      <input name="base" placeholder="http://raspberrypi.local:8787" required>
+      <small>Saving asks for access to this address only, so the extension can use your Beezy login in this browser.</small>
+    </label>
+    <label>Folder for new conversations
+      <input name="folder" placeholder="projects/my-site">
+      <small>Relative to Beezy's shared folder. Leave empty for the shared folder itself.</small>
+    </label>
+    <label>Folders for particular sites
+      <textarea name="sites" placeholder="localhost:5173 = projects/shop&#10;https://docs.example.com/api = notes/api"></textarea>
+      <small>One per line: a host (with or without port) or a URL prefix, then <code>=</code> and a folder. Pick the folder with the site's source, so the agent can change it.</small>
+    </label>
+    <button>Save</button>
+  </form>
+  <div class="status"></div>
+  <script type="module" src="options.js"></script>
+</body>
+</html>

@@ -12,7 +12,9 @@
     "dev:server": "npm run dev --prefix server",
     "dev:web": "npm run dev --prefix web",
     "user": "npm run user --prefix server --",
-    "test:vault": "npm test --prefix vault"
+    "test:vault": "npm test --prefix vault",
+    "build:extension": "node extension/scripts/build.mjs",
+    "test:extension": "node extension/scripts/build.mjs --check && node extension/test/e2e.mjs"
   },
   "engines": {
     "node": ">=22.19.0"

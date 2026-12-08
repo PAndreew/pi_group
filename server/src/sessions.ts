@@ -19,6 +19,7 @@ import { mountApplets } from "./applets.js";
 import { checkProject, mountProjects, projectIdOf } from "./projects.js";
 import { isConsolidating, mountMemory, projectMemory } from "./memory.js";
 import { mountLinks } from "./links.js";
+import { mountExtension } from "./extension.js";
 import { lastMemoryAt, wrapProjectMemory } from "../extensions/lib/context-policy.mjs";
 import { remoteMachinesNote } from "./remote-machines.js";
 import { platform } from "./ports/index.js";
@@ -1202,6 +1203,7 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 	mountApplets(router, chatDeps);
 	mountProjects(router, chatDeps);
 	mountLinks(router, chatDeps.readMessages);
+	mountExtension(router, chatDeps);
 
 	// Observe every live runtime, including runs resumed at startup that nobody has opened yet.
 	platform().scheduler.every(5_000, () => {

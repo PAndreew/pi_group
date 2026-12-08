@@ -21,3 +21,10 @@ test('the #machines note after a prompt is hidden and kept for edits', () => {
   const prefix = wrapProjectMemory('m')
   assert.deepEqual(splitProjectMemory(prefix + 'run it on #lab' + suffix), { prefix, memory: 'm', body: 'run it on #lab', suffix })
 })
+
+test('the browser extension note is hidden, also before a #machines note', () => {
+  const extension = '\n\n<browser-extension>\nAsked from the Beezy browser extension.\n</browser-extension>'
+  const machines = '\n\n<remote-machines>\n- #lab: ssh lab\n</remote-machines>'
+  assert.deepEqual(splitProjectMemory('Make it blue' + extension), { prefix: '', memory: undefined, body: 'Make it blue', suffix: extension })
+  assert.deepEqual(splitProjectMemory('run on #lab' + extension + machines), { prefix: '', memory: undefined, body: 'run on #lab', suffix: extension + machines })
+})
