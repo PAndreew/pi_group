@@ -124,6 +124,24 @@ try {
   writeFileSync(path.join(shots, "e2e-pick.png"), Buffer.from(ask.refs[0].image, "base64"))
   await page.waitForTimeout(1200)
   await page.screenshot({ path: path.join(shots, "e2e-answer.png") })
+  // "Open" never replaces browsing with a Beezy tab; without a gesture the bubble says how to open the panel.
+  const pages = context.pages().length
+  await page.mouse.click(304, 199)
+  await page.waitForTimeout(500)
+  assert.equal(context.pages().length, pages, "no new tab")
+  assert.equal(await worker.evaluate(() => chrome.runtime.getContexts({ contextTypes: ["SIDE_PANEL"] }).then((c) => c.length)), 1, "the click opened the side panel")
+  // Where the browser refuses (Edge without its own gesture), the bubble explains instead.
+  await worker.evaluate(async () => {
+    // Close the panel, then make opening fail.
+    await chrome.sidePanel.setOptions({ enabled: false })
+    await chrome.sidePanel.setOptions({ enabled: true })
+    chrome.sidePanel.open = () => Promise.reject(new Error("needs a user gesture"))
+  })
+  await page.mouse.click(304, 199)
+  await page.waitForTimeout(500)
+  assert.equal(context.pages().length, pages, "still no new tab")
+  assert.equal(await worker.evaluate(() => chrome.storage.session.get("panelHash").then((v) => v.panelHash)), "#f=shop&s=pi%3A1", "the panel shows this conversation when opened")
+  await page.screenshot({ path: path.join(shots, "e2e-open.png") })
   // The note the answer pinned to the heading opens from its number.
   const title = await page.locator("#title").boundingBox()
   await page.mouse.click(Math.max(12, title.x), Math.max(12, title.y))

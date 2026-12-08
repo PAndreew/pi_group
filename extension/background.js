@@ -55,7 +55,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: "ask-selection", title: "Ask Beezy about “%s”", contexts: ["selection"] })
     chrome.contextMenus.create({ id: "ask-page", title: "Ask Beezy about this page", contexts: ["page"] })
-    chrome.contextMenus.create({ id: "open-panel", title: "Open Beezy in the side panel", contexts: ["action"] })
+    chrome.contextMenus.create({ id: "open-panel", title: "Open Beezy in the side panel", contexts: ["action", "page"] })
   })
   if (details.reason === "install" && !(await loadConfig()).base) chrome.runtime.openOptionsPage()
 })
@@ -70,22 +70,28 @@ chrome.commands.onCommand.addListener((command, tab) => {
   if (command === "open-panel") void openPanel(tab)
 })
 
-/** Open the side panel (needs a user gesture, so it is called first thing), then point it at a session. */
+/**
+ * Open the side panel and point it at a session. Opening needs a user gesture, so it is tried first
+ * thing; a click inside the page does not count in every browser (Edge). Then an open panel just
+ * switches, and a closed one shows the session when it is next opened. Never a new tab: the
+ * point is to keep browsing next to Beezy.
+ */
 function openPanel(tab, hash) {
   const opening = tab?.windowId !== undefined ? chrome.sidePanel.open({ windowId: tab.windowId }) : Promise.reject(new Error("no window"))
+  const show = async () => {
+    if (hash === undefined) return
+    await chrome.storage.session.set({ panelHash: hash })
+    chrome.runtime.sendMessage({ type: "panel-navigate", hash }).catch(() => {})
+  }
   return opening.then(
     async () => {
-      if (hash !== undefined) {
-        await chrome.storage.session.set({ panelHash: hash })
-        chrome.runtime.sendMessage({ type: "panel-navigate", hash }).catch(() => {})
-      }
+      await show()
       return { ok: true }
     },
     async () => {
-      // Not allowed without a gesture here: open the session in a tab instead.
-      const { base } = await loadConfig()
-      if (base) await chrome.tabs.create({ url: `${base}/${hash ?? ""}`, index: tab ? tab.index + 1 : undefined })
-      return { ok: true, tab: true }
+      await show()
+      const panels = await chrome.runtime.getContexts({ contextTypes: ["SIDE_PANEL"] }).catch(() => [])
+      return { ok: panels.length > 0, needsGesture: panels.length === 0 }
     },
   )
 }

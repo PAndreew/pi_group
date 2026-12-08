@@ -361,6 +361,7 @@
       if (notes.length) parts.push(`<div class="pins-info">📌 ${notes.length} note${notes.length > 1 ? "s" : ""} pinned on the page: click a number to read it</div>`)
       if (a.running) parts.push(`<div class="activity">${escape(a.activity ?? "Working…")}</div>`)
       if (a.error) parts.push(`<div class="error">${escape(a.error)}</div>`)
+      if (state.panelHint) parts.push(`<div class="pins-info">This browser opens the side panel only from its own controls: press <b>Alt+Shift+K</b>, or right-click the page and choose <b>Open Beezy in the side panel</b>. It shows this conversation.</div>`)
       renderPins()
     }
     const stick = ui.body.scrollHeight - ui.body.scrollTop - ui.body.clientHeight < 30
@@ -460,7 +461,12 @@
   ui.open.onclick = () => {
     if (!state.thread?.key) return
     const hash = `#${new URLSearchParams({ f: state.thread.path ?? "", s: state.thread.key })}`
-    void call({ type: "open-panel", hash }).catch(() => {})
+    void call({ type: "open-panel", hash }).then((result) => {
+      if (result?.needsGesture) {
+        state.panelHint = true
+        renderBody()
+      }
+    }).catch(() => {})
   }
 
   // ---- Following elements as the page scrolls ---------------------------------------------------
