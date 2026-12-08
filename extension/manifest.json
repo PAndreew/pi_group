@@ -2,18 +2,59 @@
   "manifest_version": 3,
   "name": "Beezy",
   "version": "0.1.0",
-  "description": "Pick things on any page, ask your Beezy agent about them, and read the answer in a bubble on the page.",
+  "description": "A Beezy chat bar on any page: ask your agent about it, pick elements to ask about, and see notes pinned on the page.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlFnbVwAfxsMqHIu404uPHdn7ogl4crcXktI9wbA3LU1ntQhydCotnZdFFbXDzym3UKLoVjjjuhYNG5EMKF53HsiY07ajM7vRILLAcowomMQyx98LPVO2lnP1JARIiwm44WojGMX2la/lWrU4AwVOGzS5213am6JDn4oGBM3dWRImYuVnDy+IPp/bkjeCZ2tFeq0CFviqvTU1DKxpRJZBlBdSyCT0sJ/WWTdexgaMse4AfuhXkMiIiQCgLsHvrS3J6IhGaakPAcIopDnJxpd0pDbvVtkx8aZ59GkZzldzoJS6y4ghmkQ2Gm7ARPIatLkGJGiEAxir+3hMQG+M1iIRvwIDAQAB",
   "minimum_chrome_version": "116",
-  "icons": { "128": "icon.png" },
-  "action": { "default_title": "Beezy: pick something on this page (Alt+Shift+B)", "default_icon": { "128": "icon.png" } },
-  "background": { "service_worker": "background.js", "type": "module" },
-  "side_panel": { "default_path": "panel.html" },
+  "icons": {
+    "128": "icon.png"
+  },
+  "action": {
+    "default_title": "Beezy: chat bar and picking (Alt+Shift+B)",
+    "default_icon": {
+      "128": "icon.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "panel.html"
+  },
   "options_page": "options.html",
-  "permissions": ["activeTab", "scripting", "storage", "sidePanel", "contextMenus"],
-  "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "sidePanel",
+    "contextMenus"
+  ],
+  "optional_host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
   "commands": {
-    "_execute_action": { "suggested_key": { "default": "Alt+Shift+B" }, "description": "Pick something on the page" },
-    "open-panel": { "suggested_key": { "default": "Alt+Shift+K" }, "description": "Open Beezy in the side panel" }
-  }
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+B"
+      },
+      "description": "Pick something on the page"
+    },
+    "open-panel": {
+      "suggested_key": {
+        "default": "Alt+Shift+K"
+      },
+      "description": "Open Beezy in the side panel"
+    }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "overlay/*"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ]
 }

@@ -1,14 +1,13 @@
-// Beezy extension service worker: injects the picker, takes screenshots, and talks to the Beezy
-// server with the browser's Beezy login (the extension has host access to the server, so its
-// requests are first-party and carry the session cookie).
+// Beezy extension service worker: puts the chat bar and picker into pages, takes screenshots, and
+// talks to the Beezy server for the bar with the browser's Beezy login (the extension has host
+// access to the server, so its requests are first-party and carry the session cookie).
 import { folderFor, loadConfig } from "./config.js"
 
-const threadKey = (tabId) => `thread:${tabId}`
-const getThread = async (tabId) => (await chrome.storage.session.get(threadKey(tabId)))[threadKey(tabId)]
-const setThread = (tabId, thread) => chrome.storage.session.set({ [threadKey(tabId)]: thread })
-const clearThread = (tabId) => chrome.storage.session.remove(threadKey(tabId))
-
-chrome.tabs.onRemoved.addListener((tabId) => void clearThread(tabId))
+// One conversation for the whole browser: it follows you from tab to tab and site to site, until
+// you start a new one or pick another project. Bars in every tab watch it (storage.onChanged).
+const getThread = async () => (await chrome.storage.session.get("thread")).thread
+const setThread = (thread) => chrome.storage.session.set({ thread })
+const clearThread = () => chrome.storage.session.remove("thread")
 
 async function api(path, init = {}) {
   const { base } = await loadConfig()
@@ -58,6 +57,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     chrome.contextMenus.create({ id: "open-panel", title: "Open Beezy in the side panel", contexts: ["action", "page"] })
   })
   if (details.reason === "install" && !(await loadConfig()).base) chrome.runtime.openOptionsPage()
+  void syncScripts()
 })
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -130,20 +130,24 @@ async function pick(tab, arg, viewport) {
 
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   const tab = sender.tab
-  if (message.type === "open-panel") {
-    // First, synchronously, so the click's user gesture still counts.
-    openPanel(tab, message.hash).then(reply)
-    return true
-  }
   const run = async () => {
     switch (message.type) {
       case "pick":
         return pick(tab, message.arg, message.viewport)
-      case "thread":
-        return { thread: await getThread(tab.id), config: await loadConfig() }
-      case "new-thread":
-        await clearThread(tab.id)
-        return { ok: true }
+      case "api": {
+        // The chat bar's requests. Only the extension's own pages may send them, and only to Beezy's API.
+        if (!sender.url?.startsWith(chrome.runtime.getURL(""))) throw new Error("Not allowed")
+        if (!/^\/api\//.test(message.url)) throw new Error("Not an API path")
+        const { base } = await loadConfig()
+        if (!base) return { status: 503, data: { error: "Set your Beezy address in the extension's options first." } }
+        const res = await fetch(base + message.url, { method: message.method, headers: message.headers, body: message.body, credentials: "include" })
+        return { status: res.status, statusText: res.statusText, data: await res.json().catch(() => ({})) }
+      }
+      case "overlay-hello": {
+        const config = await loadConfig()
+        const everywhere = config.everywhere && (await chrome.permissions.contains({ origins: ["<all_urls>"] }))
+        return { tabId: tab.id, windowId: tab.windowId, base: config.base, siteFolder: folderFor(config, tab.url ?? ""), thread: await getThread(), everywhere }
+      }
       case "options":
         await chrome.runtime.openOptionsPage()
         return { ok: true }
@@ -155,40 +159,9 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
   return true
 })
 
-// ---- Asking and following the answer ----------------------------------------------------------
+// ---- Asking and following the session ---------------------------------------------------------
 
-const textOf = (content) =>
-  typeof content === "string" ? content : Array.isArray(content) ? content.filter((p) => p?.type === "text").map((p) => p.text).join("") : ""
-
-/** The latest question asked from the extension and what the agent has said since. */
-function answerOf(state, question) {
-  const messages = state.messages ?? []
-  let index = -1
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i]
-    if (m.role !== "user") continue
-    const text = textOf(m.content)
-    if (!question || (text.includes("<browser-extension>") && text.includes(question.trim()))) {
-      index = i
-      break
-    }
-  }
-  if (index < 0) return { found: false, running: state.running, text: "" }
-  const after = messages.slice(index + 1)
-  const partial = state.partial?.role === "assistant" ? state.partial : undefined
-  const texts = [...after.filter((m) => m.role === "assistant"), ...(partial ? [partial] : [])].map((m) => textOf(m.content).trim()).filter(Boolean)
-  // While working, say what it is doing; the last tool call is the most recent step.
-  let activity
-  if (state.running) {
-    const calls = [...after, ...(partial ? [partial] : [])].flatMap((m) => (m.role === "assistant" && Array.isArray(m.content) ? m.content.filter((p) => p?.type === "toolCall") : []))
-    const last = calls.at(-1)
-    activity = last ? `Running ${last.name}…` : "Thinking…"
-  }
-  const failed = !state.running && state.notice?.level === "error" ? state.notice.text : undefined
-  return { found: true, running: Boolean(state.running), text: texts.at(-1) ?? "", activity, error: failed }
-}
-
-/** Follow a session's events and report the answer to `question` on the port; returns a stop function. */
+/** Follow a session's live events and pass them to the chat bar on `port`; returns a stop function. */
 function follow(port, thread) {
   let stopped = false
   let controller
@@ -197,91 +170,109 @@ function follow(port, thread) {
     controller?.abort()
   }
   port.onDisconnect.addListener(stop)
-  void stream(port, thread, () => stopped, (c) => (controller = c))
-  return stop
-}
-
-async function stream(port, thread, isStopped, setController) {
-  let state = null
-  let controller
-  const report = () => {
-    if (!state || isStopped()) return
-    port.postMessage({ type: "answer", key: thread.key, path: thread.path, ...answerOf(state, thread.question) })
-  }
-  while (!isStopped()) {
-    controller = new AbortController()
-    setController(controller)
-    try {
-      const res = await api(`/api/sessions/${encodeURIComponent(thread.key)}/events`, { signal: controller.signal })
-      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
-      let buffer = ""
-      for (;;) {
-        const { value, done } = await reader.read()
-        if (done) break
-        buffer += value
-        let cut
-        while ((cut = buffer.indexOf("\n\n")) >= 0) {
-          const chunk = buffer.slice(0, cut)
-          buffer = buffer.slice(cut + 2)
-          if (/^event: /m.test(chunk)) continue
-          const data = chunk.split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).join("\n")
-          if (!data) continue
-          const event = JSON.parse(data)
-          if (event.type === "state") state = event.state
-          else if (!state) continue
-          else if (event.type === "message") state = { ...state, messages: [...state.messages, event.message] }
-          else if (event.type === "partial") state = { ...state, partial: event.partial }
-          else if (event.type === "status") state = { ...state, ...event.status }
-          else if (event.type === "notify" && event.level === "error" && !event.silent) state = { ...state, notice: { level: "error", text: event.text } }
-          else if (event.type === "deleted") {
-            port.postMessage({ type: "error", error: `The session was deleted by ${event.by}.` })
-            return
-          } else continue
-          report()
+  void (async () => {
+    while (!stopped) {
+      controller = new AbortController()
+      try {
+        const res = await api(`/api/sessions/${encodeURIComponent(thread.key)}/events`, { signal: controller.signal })
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
+        let buffer = ""
+        for (;;) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buffer += value
+          let cut
+          while ((cut = buffer.indexOf("\n\n")) >= 0) {
+            const chunk = buffer.slice(0, cut)
+            buffer = buffer.slice(cut + 2)
+            if (/^event: /m.test(chunk)) continue
+            const data = chunk.split("\n").filter((l) => l.startsWith("data: ")).map((l) => l.slice(6)).join("\n")
+            if (!data || stopped) continue
+            const event = JSON.parse(data)
+            if (event.type === "deleted") {
+              port.postMessage({ type: "error", error: `The session was deleted by ${event.by}.` })
+              await clearThread()
+              return
+            }
+            if (["state", "message", "partial", "status", "notify"].includes(event.type)) port.postMessage({ type: "event", event })
+          }
         }
+      } catch (error) {
+        if (stopped) return
+        if (error.status === 401 || error.status === 404) return void port.postMessage({ type: "error", error: error.message })
       }
-    } catch (error) {
-      if (isStopped()) return
-      if (error.status === 401 || error.status === 404) return void port.postMessage({ type: "error", error: error.message })
+      if (!stopped) await new Promise((r) => setTimeout(r, 2000))
     }
-    if (!isStopped()) await new Promise((r) => setTimeout(r, 2000))
-  }
+  })()
+  return stop
 }
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "beezy") return
-  const tabId = port.sender?.tab?.id
   let stopFollowing
   const followThread = (thread) => {
     stopFollowing?.()
     stopFollowing = follow(port, thread)
   }
   port.onMessage.addListener(async (message) => {
-    // Content scripts ping while they wait, which keeps this worker alive during long runs.
+    // The chat bar pings while it is open, which keeps this worker alive during long runs.
     if (message.type === "ping") return
     try {
       if (message.type === "watch") {
-        const thread = await getThread(tabId)
+        const thread = await getThread()
         if (thread?.key) followThread(thread)
-        return
-      }
-      if (message.type === "ask") {
-        const previous = await getThread(tabId)
-        const pageUrl = message.payload.page.url
-        const sameSite = previous && previous.origin === new URL(pageUrl).origin
-        const config = await loadConfig()
+        else stopFollowing?.()
+      } else if (message.type === "new-thread") {
+        stopFollowing?.()
+        await clearThread()
+      } else if (message.type === "ask") {
+        const previous = await getThread()
+        // A conversation spans sites, but stays in its project; another project starts another.
+        const same = previous && (previous.projectId ?? null) === (message.projectId ?? null)
         const res = await api("/api/extension/ask", {
           method: "POST",
-          body: JSON.stringify({ ...message.payload, key: sameSite ? previous.key : undefined, path: folderFor(config, pageUrl) }),
+          body: JSON.stringify({ ...message.payload, key: same ? previous.key : undefined, path: message.path ?? "", projectId: message.projectId }),
         })
         const { key, path } = await res.json()
-        const thread = { key, path, origin: new URL(pageUrl).origin, question: message.payload.text, anchor: message.anchor ?? null, picks: message.picks ?? [] }
-        await setThread(tabId, thread)
-        port.postMessage({ type: "asked", key, path })
+        const thread = { key, path, projectId: message.projectId }
+        await setThread(thread)
+        port.postMessage({ type: "asked", key, path, projectId: message.projectId })
         followThread(thread)
       }
     } catch (error) {
       port.postMessage({ type: "error", error: error.message })
     }
   })
+})
+
+// ---- The chat bar on every page (optional) ------------------------------------------------------
+
+const SCRIPTS = [
+  { id: "beezy-page", js: ["pick-main.js"], world: "MAIN", matches: ["<all_urls>"], runAt: "document_idle" },
+  { id: "beezy-bar", js: ["pick-main.js", "content.js"], matches: ["<all_urls>"], runAt: "document_idle" },
+]
+
+/** With "on every page" set and access to all sites granted, the bar comes with every page. */
+async function syncScripts() {
+  const { everywhere } = await loadConfig()
+  const allowed = await chrome.permissions.contains({ origins: ["<all_urls>"] })
+  const registered = await chrome.scripting.getRegisteredContentScripts({ ids: SCRIPTS.map((s) => s.id) })
+  if (everywhere && allowed) {
+    if (registered.length !== SCRIPTS.length) {
+      if (registered.length) await chrome.scripting.unregisterContentScripts({ ids: registered.map((s) => s.id) })
+      await chrome.scripting.registerContentScripts(SCRIPTS)
+    }
+  } else if (registered.length) await chrome.scripting.unregisterContentScripts({ ids: registered.map((s) => s.id) })
+}
+chrome.runtime.onStartup.addListener(() => void syncScripts())
+// Tabs that were open before: the bar joins them when they come to the front.
+chrome.tabs.onActivated.addListener(async ({ tabId }) => {
+  const { everywhere } = await loadConfig()
+  if (!everywhere || !(await chrome.permissions.contains({ origins: ["<all_urls>"] }))) return
+  await inject(tabId).catch(() => {})
+})
+chrome.permissions.onAdded.addListener(() => void syncScripts())
+chrome.permissions.onRemoved.addListener(() => void syncScripts())
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "sync" && changes.everywhere) void syncScripts()
 })

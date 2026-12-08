@@ -523,7 +523,21 @@ export interface LinkPreview {
   icon?: string
 }
 
+/** How a request reaches the server when the app is not served by it (the extension's chat bar). */
+export type ApiTransport = (method: string, url: string, init: { headers: Record<string, string>; body?: string }) => Promise<{ status: number; statusText?: string; data: unknown }>
+let transport: ApiTransport | undefined
+export function setApiTransport(next: ApiTransport) {
+  transport = next
+}
+
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  if (transport && !(body instanceof FormData)) {
+    const headers: Record<string, string> = { "X-Pi-Group": "1", "X-Pi-Tenant": activeTenant(), ...(body !== undefined ? { "Content-Type": "application/json" } : {}) }
+    const res = await transport(method, url, { headers, body: body === undefined ? undefined : JSON.stringify(body) })
+    const data = (res.data ?? {}) as { error?: string }
+    if (res.status < 200 || res.status >= 300) throw new ApiError(res.status, data.error ?? res.statusText ?? `HTTP ${res.status}`)
+    return data as T
+  }
   const init: RequestInit = { method, credentials: "same-origin", headers: { "X-Pi-Group": "1", "X-Pi-Tenant": activeTenant() } }
   if (body instanceof FormData) init.body = body
   else if (body !== undefined) {

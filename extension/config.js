@@ -1,7 +1,8 @@
 // Settings kept in chrome.storage.sync: the Beezy address, the default folder for new sessions, and
-// folders for particular sites ("localhost:5173 = projects/shop", one per line).
+// folders for particular sites ("localhost:5173 = projects/shop", one per line), and whether the
+// chat bar comes with every page.
 
-export const DEFAULTS = { base: "", folder: "", sites: "" }
+export const DEFAULTS = { base: "", folder: "", sites: "", everywhere: false }
 
 export const normalizeBase = (value) => {
   const text = String(value ?? "").trim()

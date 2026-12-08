@@ -72,7 +72,7 @@ test("asking starts a session in the site's folder, then continues it; read-only
 		const first = await ask(cookie, { text: "Why is this red?", path: "shop", page, refs: [{ elements: [button], image: "iVBORw0KGgo=" }] });
 		assert.equal(first.status, 200);
 		assert.deepEqual(await first.json(), { key: "fake:1", path: "shop", session: { key: "fake:1" } });
-		assert.deepEqual(created, [{ harness: "fake", cwd: path.join(dir, "shop"), name: "🧭 Shop" }]);
+		assert.deepEqual(created, [{ harness: "fake", cwd: path.join(dir, "shop"), name: "🧭 Shop", projectId: undefined }]);
 		assert.deepEqual(prompts[0].images, [{ data: "iVBORw0KGgo=", mimeType: "image/png" }]);
 		assert.ok(prompts[0].text.startsWith("Why is this red?\n\n" + EXTENSION_REFS_HEADER));
 
@@ -82,6 +82,7 @@ test("asking starts a session in the site's folder, then continues it; read-only
 		assert.equal(prompts[1].images, undefined);
 
 		assert.equal((await ask(cookie, { text: "x", path: "../outside", page })).status >= 400, true, "folders stay inside the shared root");
+		assert.equal((await ask(cookie, { text: "x", projectId: "nope", page })).status, 400, "only the user's projects");
 
 		// Someone else's private session is not theirs to continue: a fresh one starts instead.
 		const otherCookie = await login(other.username);

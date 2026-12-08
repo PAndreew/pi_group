@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAuth } from "./auth.js";
 import type { ChatDeps } from "./chats.js";
 import { HttpError, resolveSafe, toRel } from "./files.js";
+import { checkProject } from "./projects.js";
 import { accessOf } from "./sessions.js";
 import { store } from "./store.js";
 
@@ -38,6 +39,8 @@ export const askSchema = z.object({
 	key: z.string().max(300).optional(),
 	/** Folder for a new session, relative to the shared root. */
 	path: z.string().max(1000).default(""),
+	/** Project for a new session (the chat bar's project picker). */
+	projectId: z.string().max(200).optional(),
 	text: z.string().trim().min(1).max(20_000),
 	page: z.object({ url: short(4000), title: short(500).default("") }),
 	selection: short(10_000).optional(),
@@ -88,7 +91,7 @@ export function mountExtension(router: Router, deps: Pick<ChatDeps, "createSessi
 			let host = "";
 			try { host = new URL(input.page.url).host; } catch {}
 			const name = `🧭 ${oneLine(input.page.title) || host || "Web page"}`.slice(0, 120);
-			meta = await deps.createSession(user, { harness: await deps.harnessFor(user), cwd, name });
+			meta = await deps.createSession(user, { harness: await deps.harnessFor(user), cwd, name, projectId: checkProject(input.projectId, user) });
 		}
 		const images = input.refs.flatMap((ref) => (ref.image ? [{ data: ref.image, mimeType: "image/png" }] : []));
 		await deps.promptSession(meta, user, { text: extensionPrompt(input), images: images.length ? images : undefined });

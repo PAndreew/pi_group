@@ -25,7 +25,11 @@ async function check(base) {
 }
 
 const config = await loadConfig()
-for (const [key, value] of Object.entries(config)) if (form.elements[key]) form.elements[key].value = value
+for (const [key, value] of Object.entries(config)) {
+  const field = form.elements[key]
+  if (field?.type === "checkbox") field.checked = Boolean(value)
+  else if (field) field.value = value
+}
 void check(config.base)
 
 form.addEventListener("submit", async (event) => {
@@ -37,8 +41,10 @@ form.addEventListener("submit", async (event) => {
     return say("That is not a web address.", false)
   }
   // Asked straight away, while the click still counts as a user gesture.
-  const granted = await chrome.permissions.request({ origins: [`${base}/*`] })
-  await chrome.storage.sync.set({ base, folder: form.elements.folder.value.trim(), sites: form.elements.sites.value })
+  const everywhere = form.elements.everywhere.checked
+  const granted = await chrome.permissions.request({ origins: everywhere ? [`${base}/*`, "<all_urls>"] : [`${base}/*`] })
+  await chrome.storage.sync.set({ base, folder: form.elements.folder.value.trim(), sites: form.elements.sites.value, everywhere: everywhere && granted })
+  if (!granted) form.elements.everywhere.checked = false
   form.elements.base.value = base
   if (!granted) return say("Saved, but without access to the address the extension cannot reach Beezy.", false)
   await check(base)

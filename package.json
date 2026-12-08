@@ -6,15 +6,15 @@
   "license": "AGPL-3.0-only",
   "scripts": {
     "setup": "npm ci --prefix server && npm ci --prefix web",
-    "build": "npm run build --prefix web && npm run build --prefix server",
+    "build": "npm run build --prefix web && npm run build --prefix server && npm run build:extension",
     "start": "npm start --prefix server",
     "start:vault": "npm start --prefix vault",
     "dev:server": "npm run dev --prefix server",
     "dev:web": "npm run dev --prefix web",
     "user": "npm run user --prefix server --",
     "test:vault": "npm test --prefix vault",
-    "build:extension": "node extension/scripts/build.mjs",
-    "test:extension": "node extension/scripts/build.mjs --check && node extension/test/e2e.mjs"
+    "build:extension": "node extension/scripts/build.mjs && npm run build:extension --prefix web",
+    "test:extension": "node extension/scripts/build.mjs --check && npm run build:extension --prefix web && node extension/test/e2e.mjs"
   },
   "engines": {
     "node": ">=22.19.0"

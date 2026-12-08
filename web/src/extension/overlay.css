@@ -1,0 +1,15 @@
+/* The chat bar sits in a transparent frame over someone else's page: no app shell around it. */
+html,
+body,
+#root {
+  height: auto !important;
+  background: transparent !important;
+  overflow: visible !important;
+}
+body {
+  position: static !important;
+  padding: 0 !important;
+}
+:root {
+  color-scheme: normal;
+}

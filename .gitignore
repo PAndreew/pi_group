@@ -19,3 +19,5 @@ __pycache__/
 lipread/.venv/
 lipread/models/
 .bloat-audit/
+# Built from web/ by npm run build:extension
+/extension/overlay/

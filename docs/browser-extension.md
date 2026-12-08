@@ -1,34 +1,71 @@
 # Browser extension
 
-The extension in [`extension/`](../extension) brings Beezy into your own browser (Chrome, Edge, Brave and other Chromium browsers, version 116 or later; in Edge, load it from `edge://extensions`):
+The extension in [`extension/`](../extension) brings Beezy into your own browser: Chrome, Edge, Brave and other Chromium browsers, version 116 or later. In Edge, load it from `edge://extensions`.
 
-- **Ask about a page.** Click the toolbar button or press <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>, then pick something on the page: click an element, Shift+click several, or drag over an area. Use ↑ and ↓ to step to the element around or inside the one under the pointer. Type a question or a change you want, and the agent's answer appears in a bubble next to what you picked. You can also select text and choose **Ask Beezy about “…”** from the context menu.
-- **Pinned notes.** The agent can pin short notes to elements on the page. Each note shows as a numbered marker, which is handy for learning how a page is built.
-- **Side panel.** <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd>, or **Open Beezy in the side panel** in the right-click menu of the page or the toolbar button, docks the full Beezy app on the right while you keep browsing. **Open** in a bubble shows its conversation there. It never opens a tab. Where the browser lets only its own controls open the panel (Edge), the bubble says so, and the panel shows the conversation when you open it.
+- **Chat bar.** A chat bar at the bottom of the page uses the same components as the app: the shared browser's ask box and the app's Markdown. Ask about the page, and the answer shows above the bar, with numbered buttons for earlier questions. Fold the bar into a small button at the bottom right. Open or folded applies to every tab.
+- **One conversation across tabs and sites.** The conversation follows you from tab to tab and site to site, so you can gather information from several pages in one session. Each question says which page it was asked on, and pinned notes only show on that page. **+** in an answer starts a new conversation, for every tab.
+- **Project picker.** Choose which project your questions go to. The default is the project whose folder holds the site's folder (see setup). Switching project starts a new conversation, since a conversation belongs to one project.
+- **Picking.** Use the ⌖ button in the bar, the toolbar button, or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>:
+  - click an element, Shift+click several, or drag over an area;
+  - ↑ and ↓ step to the element around or inside the one under the pointer;
+  - Esc stops.
 
-The agent never controls your tab. It reads what you picked (selector, text, HTML, a screenshot of the area, and the source file and component when the page is a React or Vue dev build). Then it answers and makes changes in its own environment: it edits the source in the session's folder, or opens the URL in its [shared browser](browser.md) to check the result. For web development, serve the site from the Beezy machine (for example a dev server in the project folder). Hot reload then shows the agent's edits in your tab.
+  Picks show as chips in the bar and dashed outlines on the page. You can also select text and choose **Ask Beezy about “…”** from the context menu.
+- **Pinned notes.** The agent can pin short notes to elements. They show as numbered markers on the page.
+- **Side panel.** The panel button in an answer, <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd>, or **Open Beezy in the side panel** in the right-click menu docks the full Beezy app on the right while you keep browsing. It never opens a tab.
+
+The agent never controls your tab. It reads what you picked: the selector, text, HTML, a screenshot of the area, and the source file and component when the page is a React or Vue dev build. Then it answers and makes changes in its own environment. It edits the source in the session's folder, or opens the URL in its [shared browser](browser.md) to check the result. For web development, serve the site from the Beezy machine, for example a dev server in the project folder. Hot reload then shows the agent's edits in your tab.
 
 ## Setup
 
-1. Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and select the `extension` folder.
-2. In the settings page that opens, enter your Beezy address (for example `http://raspberrypi.local:8787`) and save. The browser asks for access to that address only.
-3. Sign in to Beezy in the same browser. The extension uses that login: it has host access to Beezy, so its requests carry Beezy's session cookie.
-4. Optionally set the folder for new conversations, and folders per site, one per line:
+1. Build the chat bar with `npm run build:extension`. `npm run build` includes it.
+2. Open `chrome://extensions` (or `edge://extensions`), turn on **Developer mode**, choose **Load unpacked** and select the `extension` folder.
+3. In the settings page that opens, enter your Beezy address (for example `http://raspberrypi.local:8787`) and save. The browser asks for access to that address only.
+4. Sign in to Beezy in the same browser. The extension uses that login: its service worker has host access to Beezy, so its requests carry Beezy's session cookie.
+5. Optionally set the following:
+   - The folder for new conversations.
+   - Folders per site, one per line:
 
-   ```
-   localhost:5173 = projects/shop
-   https://docs.example.com/api = notes/api
-   ```
+     ```
+     localhost:5173 = projects/shop
+     https://docs.example.com/api = notes/api
+     ```
 
-Each tab keeps one conversation per site, a session named `🧭 <page title>` in the chosen folder. **New** in the bubble starts another one. After a reload, click the toolbar button again to bring the bubble back.
+   - **Show the chat bar on every page.** This asks for access to all sites. With it, the bar also joins tabs that were already open when you switch to them. Without it, the bar only appears in tabs where you clicked the toolbar button. The bar offers this the first time.
+
+A conversation is a session named `🧭 <title of the page it started on>`. It is in the site's folder when that folder is inside the project, otherwise in the project's folder. Only the tab in front follows the session live; the others catch up when you switch to them.
 
 ## How it works
 
-- `content.js` draws the overlay in a closed shadow root, so page scripts cannot read the answers. `pick-main.js` is the shared browser's picker (`PICK` in `server/src/browser.ts`), copied by `node extension/scripts/build.mjs`. It runs in the page itself, where it can read React's and Vue's source locations.
-- `background.js` takes the screenshot (`captureVisibleTab`, cropped to the picked area). It posts the question to `POST /api/extension/ask` and follows the session's `GET /api/sessions/:key/events` stream to update the bubble.
-- `POST /api/extension/ask` (`server/src/extension.ts`) takes `{ key?, path, text, page: { url, title }, selection?, refs: [{ elements, image? }] }`. It starts a session with your default harness if there is no usable `key`, then sends the prompt. The prompt has the question, the picks in the same format as shared-browser picks (the session view shows them as cards), and a note the web app hides. The note tells the agent where the question came from, and that a ```` ```page-notes ```` block of `[{"selector", "note"}]` pins notes on the page.
-- Beezy sends `Content-Security-Policy: frame-ancestors 'self' chrome-extension://kjfklifldbgokchceodboicinnfelnmk`, so the side panel can show the app. The `key` in the manifest fixes that ID for unpacked installs. A build with another ID, for example from the Chrome Web Store, goes in `EXTENSION_ORIGINS` (comma-separated `chrome-extension://<id>`).
+- **`content.js`** runs on the page, everything in a closed shadow root:
+  - picking and the highlight;
+  - outlines and pinned notes;
+  - the frame that holds the chat bar, sized to what the bar needs so the rest of the page stays clickable.
+
+  It talks to the bar over a private `MessageChannel`. Page scripts can see neither the frame nor the messages.
+- **`pick-main.js`** is the shared browser's picker (`PICK` in `server/src/browser.ts`), copied by `node extension/scripts/build.mjs`. It runs in the page itself, where it can read React's and Vue's source locations.
+- **`overlay/`** is built from `web/src/extension/` by `web/vite.extension.config.ts`. It is the chat bar, made of the app's own components (`BrowserAsk`, `Markdown`, `Button`).
+  - In a page's frame it is a third party. Edge gives it neither storage nor Beezy's cookie there, so its API requests go through the service worker: `setApiTransport` in `web/src/lib/api.ts`.
+  - It reads the session with `repliesOf` in `web/src/extension/replies.ts`.
+- **`background.js`** (the service worker):
+  - takes the screenshot with `captureVisibleTab`, cropped to the picked area;
+  - posts questions to `POST /api/extension/ask`;
+  - forwards the session's `GET /api/sessions/:key/events` to the bar;
+  - registers the content scripts for every page when that is switched on.
+- **`POST /api/extension/ask`** (`server/src/extension.ts`) takes `{ key?, path, projectId?, text, page: { url, title }, selection?, refs: [{ elements, image? }] }`.
+  - It starts a session with your default harness if there is no usable `key`, then sends the prompt.
+  - The prompt has the question, then the picks in the same format as shared-browser picks (the session view shows them as cards), then a note the web app hides.
+  - The note says where the question came from, and that a ```` ```page-notes ```` block of `[{"selector", "note"}]` pins notes on the page.
+- **Side panel framing.** Beezy sends `Content-Security-Policy: frame-ancestors 'self' chrome-extension://kjfklifldbgokchceodboicinnfelnmk`, so the side panel can show the app. The `key` in the manifest fixes that ID for unpacked installs. A build with another ID, for example from a store, goes in `EXTENSION_ORIGINS` (comma-separated `chrome-extension://<id>`).
 
 ## Tests
 
-`node extension/test/e2e.mjs` (`BROWSER_CHANNEL=msedge` for an installed Edge) loads the extension into Playwright's Chromium against a stand-in Beezy. It checks the login cookie from the extension and the side panel frame, a pick with its screenshot, the streamed answer with a pinned note, and restoring the bubble after a reload. `server/src/extension.test.ts` covers the endpoint and the prompt format.
+`npm run test:extension` checks that `pick-main.js` is current, then runs `extension/test/e2e.mjs`. The test loads the extension into Playwright's Chromium against a stand-in Beezy. Set `BROWSER_CHANNEL=msedge` to use an installed Edge. It covers:
+- the login from the extension, the bar and the side panel;
+- a pick with its screenshot;
+- the streamed answer in the bar, with a pinned note;
+- the project picker;
+- opening the side panel;
+- folding the bar, restoring it after a reload, and the bar on every page.
+
+`server/src/extension.test.ts` covers the endpoint and the prompt format. `web/test/extension-replies.test.mjs` covers how the bar reads a session.

@@ -1,6 +1,6 @@
 import { useLocale } from "@/lib/i18n"
 import { Crosshair, Loader2, MessageCircle, Send, X } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { Markdown } from "@/components/markdown"
 import { MessageTime } from "@/components/message-time"
 import { Button } from "@/components/ui/button"
@@ -26,6 +26,11 @@ export function BrowserAsk({
   disabled,
   replies,
   folder,
+  className,
+  answerClassName,
+  leading,
+  answerActions,
+  placeholder,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -38,6 +43,14 @@ export function BrowserAsk({
   disabled?: string
   replies: BrowserAnswer[]
   folder?: string
+  /** Where it sits; by default floating over the shared browser's page. */
+  className?: string
+  answerClassName?: string
+  /** Controls in front of the question field (the extension: project and pick). */
+  leading?: ReactNode
+  /** Extra buttons in the answer's header. */
+  answerActions?: ReactNode
+  placeholder?: string
 }) {
   const { t: tr } = useLocale()
   const [text, setText] = useState("")
@@ -73,13 +86,15 @@ export function BrowserAsk({
   }
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-20 z-10 flex flex-col items-center gap-2 px-3">
+    <div className={cn("pointer-events-none absolute inset-x-0 bottom-20 z-10 flex flex-col items-center gap-2 px-3", className)}>
       {answer && (
-        <section aria-label={tr("ui.browser-answer-7c8e07")} className="pointer-events-auto flex max-h-[40vh] min-h-0 w-full max-w-xl flex-col rounded-2xl border bg-background shadow-lg">
+        <section aria-label={tr("ui.browser-answer-7c8e07")} className={cn("pointer-events-auto flex max-h-[40vh] min-h-0 w-full max-w-xl flex-col rounded-2xl border bg-background shadow-lg", answerClassName)}>
           <div className="flex items-center gap-2 px-3.5 pt-2 text-xs">
             <span className="font-semibold text-gray-500 dark:text-gray-300">Beezy</span>
             {answer.running && <span className="running-shimmer">{tr("ui.running-7ef25a")}</span>}
-            <button type="button" onClick={() => setExpanded(null)} className="ml-auto rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={tr("ui.collapse-answer-4e618f")} title={tr("ui.collapse-answer-4e618f")}>
+            <span className="ml-auto" />
+            {answerActions}
+            <button type="button" onClick={() => setExpanded(null)} className=" rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" aria-label={tr("ui.collapse-answer-4e618f")} title={tr("ui.collapse-answer-4e618f")}>
               <X className="size-4" />
             </button>
           </div>
@@ -126,6 +141,7 @@ export function BrowserAsk({
             </div>
           )}
           <div className="flex items-end gap-1.5">
+            {leading}
             <textarea
               ref={input}
               value={text}
@@ -137,7 +153,7 @@ export function BrowserAsk({
                 }
               }}
               rows={1}
-              placeholder={picks.length ? "Ask about the picked elements" : latest ? "Ask a follow-up…" : "Ask about this page (pick elements with ⌖)"}
+              placeholder={placeholder ?? (picks.length ? "Ask about the picked elements" : latest ? "Ask a follow-up…" : "Ask about this page (pick elements with ⌖)")}
               className="max-h-32 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none [field-sizing:content]"
               aria-label={tr("ui.ask-about-this-page-fd49bd")}
             />
