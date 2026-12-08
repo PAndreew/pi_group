@@ -42,7 +42,13 @@ form.addEventListener("submit", async (event) => {
   }
   // Asked straight away, while the click still counts as a user gesture.
   const everywhere = form.elements.everywhere.checked
-  const granted = await chrome.permissions.request({ origins: everywhere ? [`${base}/*`, "<all_urls>"] : [`${base}/*`] })
+  let granted = false
+  try {
+    granted = await chrome.permissions.request({ origins: everywhere ? [`${base}/*`, "<all_urls>"] : [`${base}/*`] })
+  } catch (error) {
+    // E.g. a company policy that blocks extensions from sites: say so instead of failing silently.
+    return say(`The browser refused access: ${escape(error.message)}`, false)
+  }
   await chrome.storage.sync.set({ base, folder: form.elements.folder.value.trim(), sites: form.elements.sites.value, everywhere: everywhere && granted })
   if (!granted) form.elements.everywhere.checked = false
   form.elements.base.value = base

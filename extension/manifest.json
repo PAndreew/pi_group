@@ -30,8 +30,7 @@
     "contextMenus"
   ],
   "optional_host_permissions": [
-    "http://*/*",
-    "https://*/*"
+    "<all_urls>"
   ],
   "commands": {
     "_execute_action": {

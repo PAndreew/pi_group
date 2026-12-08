@@ -265,8 +265,11 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
   // Without access to all sites the bar lives only in tabs where it was opened.
   const allowEveryTab = () => {
     chrome.permissions.request({ origins: ["<all_urls>"] }).then(
-      (granted: boolean) => granted && chrome.storage.sync.set({ everywhere: true }),
-      () => chrome.runtime.sendMessage({ type: "options" }),
+      (granted: boolean) => (granted ? chrome.storage.sync.set({ everywhere: true }) : setError("Beezy did not get access to all sites, so the bar stays only in tabs where you open it.")),
+      (e: Error) => {
+        setError(`The browser refused access to all sites (${e.message}). Try again in the extension's settings.`)
+        void chrome.runtime.sendMessage({ type: "options" })
+      },
     )
   }
   const dismissTip = () => {

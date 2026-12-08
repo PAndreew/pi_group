@@ -86,6 +86,8 @@ const shots = path.join(dir, "screenshots")
 mkdirSync(shots)
 cpSync(path.resolve(import.meta.dirname, ".."), ext, { recursive: true, filter: (p) => !p.includes(`${path.sep}test`) })
 const manifest = JSON.parse(readFileSync(path.join(ext, "manifest.json"), "utf8"))
+// Everything the extension requests at runtime must be declared, or the browser refuses it outright.
+assert.deepEqual(manifest.optional_host_permissions, ["<all_urls>"], "all sites (the every-page setting) and the Beezy address can be requested")
 manifest.host_permissions = ["<all_urls>"]
 writeFileSync(path.join(ext, "manifest.json"), JSON.stringify(manifest))
 
@@ -233,8 +235,14 @@ try {
   assert.ok(await barFrame().$("textarea"), "Esc while picking does not fold the bar")
   await shot(page, "7-restored")
 
-  // "On every page": the bar comes with the page, no click needed.
-  await worker.evaluate(() => chrome.storage.sync.set({ everywhere: true }))
+  // "On every page", switched on in the settings page: the bar comes with the page, no click needed.
+  const options = await context.newPage()
+  await options.goto(`chrome-extension://${EXTENSION_ID}/options.html`)
+  await options.check('input[name="everywhere"]')
+  await options.click("button")
+  await options.waitForSelector(".status.ok")
+  assert.equal(await worker.evaluate(() => chrome.storage.sync.get("everywhere").then((v) => v.everywhere)), true, "the setting is saved")
+  await options.close()
   await page.waitForTimeout(500)
   const other = await context.newPage()
   await other.goto(`${siteUrl}?other`)
