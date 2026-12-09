@@ -29,7 +29,7 @@ async function api(path, init = {}) {
 async function inject(tabId) {
   const target = { tabId, frameIds: [0] }
   await chrome.scripting.executeScript({ target, files: ["pick-main.js"], world: "MAIN" })
-  await chrome.scripting.executeScript({ target, files: ["pick-main.js", "content.js"] })
+  await chrome.scripting.executeScript({ target, files: ["pick-local.js", "content.js"] })
 }
 
 async function start(tab, message) {
@@ -57,7 +57,12 @@ chrome.runtime.onInstalled.addListener(async (details) => {
     chrome.contextMenus.create({ id: "open-panel", title: "Open Beezy in the side panel", contexts: ["action", "page"] })
   })
   if (details.reason === "install" && !(await loadConfig()).base) chrome.runtime.openOptionsPage()
-  void syncScripts()
+  await syncScripts()
+  // After an update or reload the bars already in open tabs are cut off from the extension (they
+  // remove themselves); put fresh ones into the tab in front of each window.
+  const { everywhere } = await loadConfig()
+  if (!everywhere || !(await chrome.permissions.contains({ origins: ["<all_urls>"] }))) return
+  for (const tab of await chrome.tabs.query({ active: true })) if (tab.id) await inject(tab.id).catch(() => {})
 })
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -116,13 +121,24 @@ async function crop(dataUrl, box, viewport) {
 }
 
 async function pick(tab, arg, viewport) {
-  const [{ result }] = await chrome.scripting.executeScript({
-    target: { tabId: tab.id, frameIds: [0] },
-    world: "MAIN",
-    func: (arg) => (typeof window.__beezyPick === "function" ? window.__beezyPick(arg) : null),
-    args: [arg],
-  })
-  if (!result?.elements?.length) throw new Error("Nothing there to pick.")
+  const target = { tabId: tab.id, frameIds: [0] }
+  const run = async () => {
+    const [{ result }] = await chrome.scripting.executeScript({
+      target,
+      world: "MAIN",
+      func: (arg) => (typeof window.__beezyPick === "function" ? window.__beezyPick(arg) : "missing"),
+      args: [arg],
+    })
+    return result
+  }
+  let result = await run()
+  // The page lost its picker or never got it (it was open before the extension, or a page script
+  // replaced window properties): put it there now and try again.
+  if (result === "missing") {
+    await chrome.scripting.executeScript({ target, world: "MAIN", files: ["pick-main.js"] })
+    result = await run()
+  }
+  if (!result || result === "missing" || !result.elements?.length) throw new Error("Nothing there to pick.")
   const shot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" }).catch((error) => console.warn("No screenshot:", error))
   const image = shot && viewport ? await crop(shot, result.box, viewport).catch((error) => console.warn("No screenshot:", error)) : undefined
   return { ...result, url: tab.url, title: tab.title, image }
@@ -174,7 +190,8 @@ function follow(port, thread) {
     while (!stopped) {
       controller = new AbortController()
       try {
-        const res = await api(`/api/sessions/${encodeURIComponent(thread.key)}/events`, { signal: controller.signal })
+        // passive=1: following from the bar does not keep the session from being deleted in Beezy.
+        const res = await api(`/api/sessions/${encodeURIComponent(thread.key)}/events?passive=1`, { signal: controller.signal })
         const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()
         let buffer = ""
         for (;;) {
@@ -190,8 +207,9 @@ function follow(port, thread) {
             if (!data || stopped) continue
             const event = JSON.parse(data)
             if (event.type === "deleted") {
-              port.postMessage({ type: "error", error: `The session was deleted by ${event.by}.` })
+              // The next question starts a new session.
               await clearThread()
+              port.postMessage({ type: "deleted", by: event.by })
               return
             }
             if (["state", "message", "partial", "status", "notify"].includes(event.type)) port.postMessage({ type: "event", event })
@@ -249,16 +267,29 @@ chrome.runtime.onConnect.addListener((port) => {
 
 const SCRIPTS = [
   { id: "beezy-page", js: ["pick-main.js"], world: "MAIN", matches: ["<all_urls>"], runAt: "document_idle" },
-  { id: "beezy-bar", js: ["pick-main.js", "content.js"], matches: ["<all_urls>"], runAt: "document_idle" },
+  // Not pick-main.js again: a file registered for both worlds is injected only once (see build.mjs).
+  { id: "beezy-bar", js: ["pick-local.js", "content.js"], matches: ["<all_urls>"], runAt: "document_idle" },
 ]
 
-/** With "on every page" set and access to all sites granted, the bar comes with every page. */
-async function syncScripts() {
+/**
+ * With "on every page" set and access to all sites granted, the bar comes with every page.
+ * Saving the settings fires several triggers at once (permission added, setting changed), so runs
+ * are queued one after another: two at once would both register and fail with "Duplicate script ID".
+ */
+let syncing = Promise.resolve()
+function syncScripts() {
+  syncing = syncing.then(syncScriptsNow, syncScriptsNow).catch((error) => console.warn("Beezy: updating the page scripts failed:", error))
+  return syncing
+}
+async function syncScriptsNow() {
   const { everywhere } = await loadConfig()
   const allowed = await chrome.permissions.contains({ origins: ["<all_urls>"] })
   const registered = await chrome.scripting.getRegisteredContentScripts({ ids: SCRIPTS.map((s) => s.id) })
   if (everywhere && allowed) {
-    if (registered.length !== SCRIPTS.length) {
+    // Compare what is registered, not just how many: registrations survive updates, and an older
+    // one (0.1.1 put pick-main.js into both worlds) must be replaced.
+    const same = (a, b) => a.id === b.id && JSON.stringify(a.js) === JSON.stringify(b.js) && (a.world ?? "ISOLATED") === (b.world ?? "ISOLATED")
+    if (registered.length !== SCRIPTS.length || !SCRIPTS.every((s) => registered.some((r) => same(r, s)))) {
       if (registered.length) await chrome.scripting.unregisterContentScripts({ ids: registered.map((s) => s.id) })
       await chrome.scripting.registerContentScripts(SCRIPTS)
     }

@@ -88,11 +88,26 @@ test("batch deletion removes eligible sessions and protects running, viewed and 
 		});
 		finishRead();
 		await archiving;
+
+		// The browser extension's chat bar follows its conversation passively: it does not block
+		// deletion, and it hears about it.
+		store.upsertSession({ ...base, key: "fake:followed", id: "followed", ownerId: owner.id });
+		const followed = await call(ownerCookie, "GET", "/sessions/fake%3Afollowed/events?passive=1", { signal: stream.signal });
+		assert.equal(followed.status, 200);
+		const reader = followed.body!.pipeThrough(new TextDecoderStream()).getReader();
+		assert.equal((await (await call(ownerCookie, "GET", "/sessions/fake%3Afollowed")).json()).session.deleteBlockedReason, undefined);
+		assert.equal((await call(ownerCookie, "DELETE", "/sessions/fake%3Afollowed")).status, 200);
+		let heard = "";
+		while (!heard.includes('"deleted"')) heard += (await reader.read()).value ?? "";
+		assert.match(heard, /"type":"deleted"/);
+		// A passive follower next to a real viewer: the viewer still blocks.
+		assert.equal((await (await call(ownerCookie, "GET", "/sessions/fake%3Aviewed")).json()).session.deleteBlockedReason, "Someone is viewing this session");
+
 		assert.equal(store.session("fake:a"), undefined);
 		assert.equal(store.session("fake:b")?.deleted, true);
 		assert.equal((await call(ownerCookie, "GET", "/sessions/fake%3Ab")).status, 404);
 		assert.ok(!(await recent(ownerCookie)).includes("fake:b"));
-		assert.deepEqual(deleted, ["a", "b"]);
+		assert.deepEqual(deleted, ["a", "b", "followed"]);
 	} finally {
 		finishRead();
 		stream.abort();

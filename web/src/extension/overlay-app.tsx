@@ -2,8 +2,8 @@
 // Markdown. It talks to the page side (extension/content.js) over a MessagePort (picks, pinned
 // notes, its size) and to the extension's service worker over a runtime port (asking, the
 // session's live events). Started by overlay.tsx.
-import { Crosshair, PanelRight, Plus, X } from "lucide-react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { Crosshair, GripVertical, PanelRight, Plus, Square, X } from "lucide-react"
+import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react"
 import { BrowserAsk } from "@/components/browser-ask"
 import { Button } from "@/components/ui/button"
 import { api, type Project, type SessionState } from "@/lib/api"
@@ -38,6 +38,15 @@ function reduce(state: SessionState, event: SessionEvent): SessionState {
   }
 }
 
+/** False once the extension was reloaded or updated under this frame ("Extension context invalidated"). */
+const extensionAlive = () => {
+  try {
+    return Boolean(chrome.runtime?.id)
+  } catch {
+    return false
+  }
+}
+
 const inside = (folder: string, root: string) => !root || folder === root || folder.startsWith(`${root}/`)
 
 /** The project a site's questions go to by default: the one whose folder holds the site's folder. */
@@ -49,6 +58,8 @@ function projectFor(projects: Project[], folder: string) {
 export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: Hello }) {
   const [page, setPage] = useState<Page>({ url: "", title: "", height: 800 })
   const [open, setOpen] = useState(true)
+  /** Set by the page side once a press on the bar became a drag (see onPointerDown). */
+  const dragged = useRef(false)
   const [picks, setPicks] = useState<ElementRef[]>([])
   const [quote, setQuote] = useState("")
   const [picking, setPicking] = useState(false)
@@ -113,11 +124,23 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
         else if (message.type === "error") {
           setPending(undefined)
           setError(message.error)
+        } else if ((message as { type: string }).type === "deleted") {
+          // Deleted in Beezy: the bar starts over, and the next question starts a new session.
+          setThread(undefined)
+          setPending(undefined)
+          setError(undefined)
+          setState(EMPTY)
         }
       })
       port.onDisconnect.addListener(() => {
         clearInterval(ping)
-        if (!closed) setTimeout(() => { connect(); port.postMessage({ type: "watch" }) }, 500)
+        // The worker restarts now and then: reconnect. After the extension itself was reloaded or
+        // updated there is nothing to reconnect to (the page's script removes this bar).
+        if (!closed) setTimeout(() => {
+          if (closed || !extensionAlive()) return
+          connect()
+          port.postMessage({ type: "watch" })
+        }, 500)
       })
       // Keeps the worker alive while an answer streams in.
       ping = window.setInterval(() => port.postMessage({ type: "ping" }), 20_000)
@@ -159,6 +182,7 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
         setQuote(data.text)
         reopen()
       } else if (data.type === "open") reopen()
+      else if (data.type === "dragging") dragged.current = true
     }
     pagePort.addEventListener("message", onMessage)
     pagePort.start()
@@ -212,6 +236,38 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
     return () => observer.disconnect()
   }, [pagePort, open, replies, picks, quote])
 
+  // Dragging the bar so it does not cover the page: by its grip when open, anywhere on the button
+  // when folded (a short click still opens it). The page side runs the drag: once the pointer leaves
+  // this small frame its moves go to the page, not here. Moves that do arrive here are passed on
+  // (screen coordinates mean the same on both sides), and the page says when it became a drag.
+  const onPointerDown = (e: ReactPointerEvent) => {
+    if (e.button !== 0) return
+    const grip = (e.target as HTMLElement).closest("[data-drag]")
+    if (open && !grip) return
+    dragged.current = false
+    pagePort.postMessage({ type: "drag-arm", x: e.screenX, y: e.screenY })
+    const move = (m: PointerEvent) => pagePort.postMessage({ type: "drag-move", x: m.screenX, y: m.screenY })
+    const up = () => {
+      window.removeEventListener("pointermove", move)
+      window.removeEventListener("pointerup", up)
+      window.removeEventListener("pointercancel", up)
+      pagePort.postMessage({ type: "drag-up" })
+      if (!dragged.current) return
+      // The click that ends a drag must not also open or fold the bar. It comes right after the
+      // pointerup or not at all (released elsewhere), so the guard does not outlive this moment.
+      const swallow = (c: MouseEvent) => {
+        c.preventDefault()
+        c.stopPropagation()
+      }
+      window.addEventListener("click", swallow, { capture: true, once: true })
+      setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 50)
+    }
+    window.addEventListener("pointermove", move)
+    window.addEventListener("pointerup", up)
+    window.addEventListener("pointercancel", up)
+    if (grip) e.preventDefault()
+  }
+
   // While picking, keys arrive here when the bar has focus; the page side steps and stops.
   useEffect(() => {
     if (!picking) return
@@ -260,6 +316,16 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
     worker.current?.postMessage({ type: "new-thread" })
     setThread(undefined)
     setPending(undefined)
+    setError(undefined)
+    setState(EMPTY)
+  }
+
+  // Stop the agent's current run (the session stays; ask again to continue it).
+  const running = state.running || replies.some((r) => r.running)
+  const stop = () => {
+    if (!thread?.key) return
+    setPending(undefined)
+    api.abort(thread.key).catch((e: Error) => setError(`Could not stop the agent: ${e.message}`))
   }
 
   // Without access to all sites the bar lives only in tabs where it was opened.
@@ -290,6 +356,15 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
 
   const leading = (
     <>
+      <span
+        data-drag
+        onDoubleClick={() => pagePort.postMessage({ type: "drag-reset" })}
+        className="-mr-1 flex h-9 w-4 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground/60 hover:text-foreground active:cursor-grabbing"
+        title="Drag to move the bar · double-click to put it back"
+        aria-label="Move the bar"
+      >
+        <GripVertical className="size-4" />
+      </span>
       <select
         value={projectId ?? ""}
         onChange={(e) => {
@@ -319,11 +394,21 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
       >
         <Crosshair className="size-4" />
       </Button>
+      {running && thread?.key && (
+        <Button type="button" size="icon" variant="ghost" className="size-9 shrink-0 rounded-full text-destructive hover:text-destructive" onClick={stop} title="Stop the agent" aria-label="Stop the agent">
+          <Square className="size-3.5 fill-current" />
+        </Button>
+      )}
+      {thread?.key && !running && (
+        <Button type="button" size="icon" variant="ghost" className="size-9 shrink-0 rounded-full" onClick={newThread} title="Start a new session (the next question starts it)" aria-label="New session">
+          <Plus className="size-4" />
+        </Button>
+      )}
     </>
   )
 
   return (
-    <div ref={root} className="flex w-full flex-col items-center" data-session={key ?? ""}>
+    <div ref={root} className={cn("flex w-full flex-col items-center", !open && "touch-none")} data-session={key ?? ""} onPointerDown={onPointerDown}>
       {open && !everywhere && !tipDismissed && (
         <div className="mx-2 mt-2 flex w-full max-w-xl items-center gap-2 rounded-full border bg-background py-1 pr-1 pl-3.5 text-xs text-muted-foreground shadow">
           <span className="min-w-0 flex-1 truncate">Keep this chat when you switch tabs or open other sites?</span>

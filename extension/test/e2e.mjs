@@ -17,6 +17,10 @@ const EXTENSION_ID = "kjfklifldbgokchceodboicinnfelnmk"
 
 // ---- A stand-in Beezy: cookie login, the few API routes the extension uses, and session events
 const asks = []
+/** Open event streams per session key, the query each came with, and stop requests. */
+const streams = new Map()
+const streamQueries = []
+const aborts = []
 /** Questions per session key. */
 const sessions = new Map()
 const listen = (server) => new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)))
@@ -51,15 +55,27 @@ const beezy = http.createServer((req, res) => {
     })
     return
   }
+  const abort = /^\/api\/sessions\/pi%3A(\d+)\/abort$/.exec(url.pathname)
+  if (abort && req.method === "POST") {
+    aborts.push(`pi:${abort[1]}`)
+    for (const send of streams.get(`pi:${abort[1]}`) ?? []) send({ type: "status", status: { running: false, runningTools: [] } })
+    return res.end("{}")
+  }
   const events = /^\/api\/sessions\/pi%3A(\d+)\/events$/.exec(url.pathname)
   if (events) {
     res.writeHead(200, { "Content-Type": "text/event-stream" })
     const send = (event) => res.write(`data: ${JSON.stringify(event)}\n\n`)
-    const mine = sessions.get(`pi:${events[1]}`) ?? []
+    const key = `pi:${events[1]}`
+    streamQueries.push(url.search)
+    streams.set(key, [...(streams.get(key) ?? []), send])
+    req.on("close", () => streams.set(key, (streams.get(key) ?? []).filter((s) => s !== send)))
+    const mine = sessions.get(key) ?? []
     const user = (a, i) => ({ role: "user", timestamp: 10 * i + 1, content: [{ type: "text", text: `${a.text}\n\n<browser-extension>\nnote\n</browser-extension>` }] })
     const answer = (i) => ({ role: "assistant", timestamp: 10 * i + 2, content: [{ type: "text", text: 'It is red because of **`.danger`** in `src/app.css`.\n\n```page-notes\n[{"selector": "#title", "note": "This heading uses the same colour."}]\n```' }] })
     const done = mine.slice(0, -1).flatMap((a, i) => [user(a, i), answer(i)])
     send({ type: "state", state: { messages: [...done, user(mine.at(-1), mine.length - 1)], partial: { role: "assistant", content: [{ type: "toolCall", name: "read" }] }, running: true } })
+    // A long run: it only ends when stopped.
+    if (/slow/.test(mine.at(-1)?.text ?? "")) return
     setTimeout(() => {
       send({ type: "message", message: answer(mine.length - 1) })
       send({ type: "partial", partial: null })
@@ -107,12 +123,21 @@ const waitFor = async (check, what) => {
 }
 try {
   const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent("serviceworker"))
-  worker.on("console", (m) => m.type() === "error" && console.log("[worker]", m.text()))
+  const problems = []
+  const watchWorker = (w) => w.on("console", (m) => {
+    if (m.type() !== "error" && m.type() !== "warning") return
+    console.log("[worker]", m.text())
+    if (/Duplicate script ID|Only permissions specified/.test(m.text())) problems.push(m.text())
+  })
+  watchWorker(worker)
   assert.equal(new URL(worker.url()).host, EXTENSION_ID, "the manifest key fixes the extension's ID")
   await worker.evaluate((base) => chrome.storage.sync.set({ base, folder: "", sites: "localhost = shop" }), base)
 
   const page = await context.newPage()
-  page.on("pageerror", (e) => console.log("[page]", e.message))
+  page.on("pageerror", (e) => {
+    console.log("[page]", e.stack)
+    problems.push(e.message)
+  })
   await page.goto(`${base}/login`)
   assert.equal(await worker.evaluate((base) => fetch(`${base}/api/auth/me`, { credentials: "include" }).then((r) => r.status), base), 200, "the extension's requests carry the Beezy login")
 
@@ -249,6 +274,178 @@ try {
   await waitFor(() => other.frames().some((f) => f.url().includes("/overlay/extension-overlay.html")), "the bar on a new page")
   await other.waitForTimeout(800)
   await shot(other, "8-everywhere")
+  assert.deepEqual(problems, [], "saving the settings logs no errors (no duplicate script registration)")
+
+  // Picking from the bar's own ⌖ in a bar that came with the page (no toolbar click, which injects
+  // the picker afresh): the page's picker must be there (pick-main.js and pick-local.js are separate
+  // files; one file registered for both worlds was injected only once). And when a page lost it,
+  // the pick puts it back.
+  {
+    const otherBar = other.frames().find((f) => f.url().includes("/overlay/extension-overlay.html"))
+    assert.equal(await other.evaluate(() => typeof window.__beezyPick), "function", "the page has its picker")
+    assert.deepEqual(
+      (await worker.evaluate(() => chrome.scripting.getRegisteredContentScripts())).map((r) => [r.id, r.js.join(","), r.world]),
+      [["beezy-page", "pick-main.js", "MAIN"], ["beezy-bar", "pick-local.js,content.js", "ISOLATED"]],
+      "page scripts registered per world",
+    )
+    for (const lose of [false, true]) {
+      if (lose) await other.evaluate(() => delete window.__beezyPick)
+      await otherBar.click('[aria-label="Pick elements"]')
+      const h1 = await other.$("h1")
+      const b = await h1.boundingBox()
+      await other.mouse.move(b.x + 10, b.y + b.height / 2)
+      await other.mouse.click(b.x + 12, b.y + b.height / 2)
+      await waitFor(() => otherBar.$("text=Checkout"), `a pick chip${lose ? " after the page lost its picker" : ""}`)
+      await otherBar.click('[aria-label="Remove pick"]').catch(() => {})
+    }
+  }
+
+  // Stopping a run, a session deleted in Beezy, and a new session, all from the bar.
+  {
+    const otherBar = other.frames().find((f) => f.url().includes("/overlay/extension-overlay.html"))
+    assert.ok(streamQueries.length && streamQueries.every((q) => q === "?passive=1"), "the bar follows passively, so it never blocks deleting the session")
+    await otherBar.fill("textarea", "Do something slow")
+    await otherBar.press("textarea", "Enter")
+    await waitFor(() => otherBar.$('[aria-label="Stop the agent"]'), "the stop button while the agent runs")
+    assert.equal(await otherBar.$('[aria-label="New session"]'), null, "no new session button while it runs")
+    const running = await worker.evaluate(() => chrome.storage.session.get("thread").then((v) => v.thread.key))
+    await otherBar.click('[aria-label="Stop the agent"]')
+    await waitFor(() => aborts.includes(running), "the stop request")
+    await waitFor(async () => !(await otherBar.$('[aria-label="Stop the agent"]')), "the run to end")
+    await waitFor(() => otherBar.$('[aria-label="New session"]'), "the new session button")
+    await shot(other, "9a-stopped")
+
+    // Deleted in Beezy: the bar starts over, and the next question starts a new session.
+    for (const send of streams.get(running) ?? []) send({ type: "deleted", by: "ada" })
+    await waitFor(async () => !(await otherBar.$('[aria-label="New session"]')), "the bar to start over after the deletion")
+    assert.equal(await worker.evaluate(() => chrome.storage.session.get("thread").then((v) => v.thread ?? null)), null, "no conversation after the deletion")
+    await otherBar.fill("textarea", "After the deletion")
+    await otherBar.press("textarea", "Enter")
+    await waitFor(() => asks.at(-1)?.text === "After the deletion", "the next question")
+    assert.equal(asks.at(-1).key, undefined, "a new session after the deletion")
+    await waitFor(() => otherBar.$('[aria-label="New session"]'), "the new session button again")
+
+    // New session straight from the bar, without opening an answer.
+    await otherBar.click('[aria-label="New session"]')
+    await otherBar.fill("textarea", "Fresh start")
+    await otherBar.press("textarea", "Enter")
+    await waitFor(() => asks.at(-1)?.text === "Fresh start", "the question after New session")
+    assert.equal(asks.at(-1).key, undefined, "New session starts a new one")
+  }
+
+  // A bar from an older version, cut off by an extension reload, that keeps putting itself back on
+  // top of the page (what 0.1.0 did): the new bar must hide it and stay clickable.
+  const zombiePage = await context.newPage()
+  await zombiePage.goto(`${siteUrl}?zombie`)
+  await zombiePage.evaluate(() => {
+    const z = document.createElement("beezy-overlay")
+    z.setAttribute("style", "all: initial; position: fixed; inset: 0; z-index: 2147483647; display: block;")
+    const root = z.attachShadow({ mode: "closed" })
+    root.innerHTML = '<div style="position:fixed;inset:0;background:rgb(255 0 0 / .05)"></div>'
+    document.documentElement.append(z)
+    setInterval(() => { if (!z.isConnected) document.documentElement.append(z) }, 500)
+  })
+  await waitFor(() => zombiePage.frames().some((f) => f.url().includes("/overlay/extension-overlay.html")), "the bar next to the old one")
+  await zombiePage.waitForTimeout(1500)
+  const zombieBar = zombiePage.frames().find((f) => f.url().includes("/overlay/extension-overlay.html"))
+  const box = await (await zombiePage.$("beezy-overlay:not([style*='display: none'])")) && (await zombiePage.evaluate(() => {
+    const visible = [...document.querySelectorAll("beezy-overlay")].filter((el) => getComputedStyle(el).display !== "none")
+    return visible.length
+  }))
+  assert.equal(box, 1, "only the new bar is visible")
+  await zombieBar.click("textarea")
+  await zombieBar.fill("textarea", "typed past the old bar")
+  assert.equal(await zombieBar.inputValue("textarea"), "typed past the old bar", "the bar takes clicks and typing")
+  await zombiePage.close()
+
+  // Dragging: the open bar by its grip, remembered for the site; double-click puts it back.
+  {
+    const dragPage = await context.newPage()
+    await dragPage.goto(`${siteUrl}?drag`)
+    await waitFor(() => dragPage.frames().some((f) => f.url().includes("/overlay/extension-overlay.html")), "the bar to drag")
+    const dragBar = () => dragPage.frames().find((f) => f.url().includes("/overlay/extension-overlay.html"))
+    await waitFor(() => dragBar().$("textarea"), "the open bar")
+    const frameBox = async () => (await (await dragBar().frameElement()).boundingBox())
+    // Wait until the bar has settled (the conversation loads into it): right after a frame changes
+    // size, the browser can send a press to the page under it instead.
+    let before = await frameBox()
+    for (let i = 0; i < 20; i++) {
+      await dragPage.waitForTimeout(250)
+      const now = await frameBox()
+      if (JSON.stringify(now) === JSON.stringify(before)) break
+      before = now
+    }
+    const grip = await (await dragBar().$('[aria-label="Move the bar"]')).boundingBox()
+    // Playwright gives boxes of elements in frames in the page's coordinates already.
+    const gx = grip.x + grip.width / 2
+    const gy = grip.y + grip.height / 2
+    await dragPage.mouse.move(gx, gy)
+    await dragPage.mouse.down()
+    await dragPage.mouse.move(gx - 150, gy - 200, { steps: 8 })
+    await dragPage.mouse.up()
+    await dragPage.waitForTimeout(300)
+    const after = await frameBox()
+    // The bar is anchored by its bottom edge (answers grow it upwards): compare bottoms.
+    const bottom = (b) => b.y + b.height
+    assert.ok(Math.abs(after.x - (before.x - 150)) < 4 && Math.abs(bottom(after) - (bottom(before) - 200)) < 4, `the bar follows the grip (${JSON.stringify(before)} -> ${JSON.stringify(after)})`)
+    await shot(dragPage, "9-dragged")
+    await dragPage.reload()
+    await waitFor(() => dragBar()?.$("textarea"), "the bar after a reload")
+    await dragPage.waitForTimeout(500)
+    const kept = await frameBox()
+    assert.ok(Math.abs(kept.x - after.x) < 4 && Math.abs(bottom(kept) - bottom(after)) < 4, "the spot is kept for the site")
+    await (await dragBar().$('[aria-label="Move the bar"]')).dblclick()
+    await dragPage.waitForTimeout(300)
+    const reset = await frameBox()
+    assert.ok(Math.abs(reset.x - before.x) < 4 && Math.abs(bottom(reset) - bottom(before)) < 4, "double-click puts it back")
+
+    // Folded, the button itself drags; a plain click on it still opens the bar.
+    await dragBar().press("textarea", "Escape")
+    await waitFor(async () => !(await dragBar().$("textarea")), "the bar to fold")
+    await dragPage.waitForTimeout(300)
+    const foldedBefore = await frameBox()
+    const button = await (await dragBar().$("button")).boundingBox()
+    await dragPage.mouse.move(button.x + button.width / 2, button.y + button.height / 2)
+    await dragPage.mouse.down()
+    await dragPage.mouse.move(button.x - 300, button.y - 100, { steps: 8 })
+    await dragPage.mouse.up()
+    await dragPage.waitForTimeout(300)
+    const foldedAfter = await frameBox()
+    assert.ok(foldedAfter.x < foldedBefore.x - 250 && bottom(foldedAfter) < bottom(foldedBefore) - 80, `the folded button moves (${JSON.stringify(foldedBefore)} -> ${JSON.stringify(foldedAfter)})`)
+    assert.equal(await dragBar().$("textarea"), null, "dragging the button does not open the bar")
+    await shot(dragPage, "10-folded-dragged")
+    await (await dragBar().$("button")).click()
+    await waitFor(() => dragBar().$("textarea"), "a click on the moved button opens the bar")
+    await dragBar().press("textarea", "Escape")
+    await dragPage.close()
+  }
+
+  // Opening the bar again in a tab that has one keeps a single bar.
+  await worker.evaluate((url) => chrome.tabs.query({ url }).then(([t]) => globalThis.beezyStart(t, { type: "compose" })), `${siteUrl}?other`)
+  await other.waitForTimeout(500)
+  assert.equal(await other.evaluate(() => document.querySelectorAll("beezy-overlay").length), 1, "one bar after opening it again")
+
+  // Reloading the extension (what an update or "reload" in edge://extensions does) cuts the bars in
+  // open tabs off from it: they remove themselves instead of throwing "Extension context
+  // invalidated". (Playwright does not load an unpacked extension back after a reload, so the fresh
+  // bar that onInstalled puts into the front tab is not checked here.)
+  const otherErrors = []
+  other.on("pageerror", (e) => otherErrors.push(e.message))
+  other.on("console", (m) => m.type() === "error" && otherErrors.push(m.text()))
+  await other.bringToFront()
+  await other.evaluate(() => document.querySelector("beezy-overlay").setAttribute("data-old", ""))
+  await worker.evaluate(() => chrome.runtime.reload()).catch(() => {})
+  await other.mouse.move(200, 200)
+  await other.keyboard.press("Shift")
+  await other.waitForTimeout(2000)
+  const left = await other.evaluate(() => [...document.querySelectorAll("beezy-overlay")].map((el) => el.hasAttribute("data-old")))
+  console.log("bars after the extension reload (true = the old one):", left)
+  assert.ok(!left.includes(true), "the cut-off bar removed itself")
+  // Chromium under Playwright leaves the extension unloaded; Edge loads it back, and then the front
+  // tab gets exactly one fresh bar.
+  assert.ok(left.length <= 1, "at most one (fresh) bar")
+  assert.deepEqual(otherErrors.filter((e) => /context invalidated|Beezy|content\.js/i.test(e)), [], "no errors in the page after the extension reload")
+  assert.deepEqual(problems, [], "no errors from the extension")
   console.log(`extension e2e: ok (screenshots in ${shots})`)
 } finally {
   await context.close()

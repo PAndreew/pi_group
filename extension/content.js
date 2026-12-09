@@ -3,8 +3,27 @@
 // everything is in a closed shadow root, and the bar talks to this script over a private
 // MessageChannel. The agent never controls the page; it answers and works in its own environment.
 (() => {
-  if (window.__beezyOverlay) return
-  window.__beezyOverlay = true
+  // When the extension is reloaded or updated, bars already in a page lose their connection to it
+  // ("Extension context invalidated"). Such a bar removes itself; a fresh one replaces it.
+  const alive = () => {
+    try {
+      return Boolean(chrome.runtime?.id)
+    } catch {
+      return false
+    }
+  }
+  const previous = window.__beezyOverlay
+  if (previous?.alive?.() && previous.host?.isConnected) return
+  previous?.teardown?.()
+  // A bar left by an earlier load of the extension lives in another script world, cut off from it.
+  // Bars from before version 0.1.1 put themselves back into the page when removed, on top of this
+  // one with a dead frame (so nothing could be clicked): hide them for good instead, and keep doing
+  // so (see relayout). Hiding is permanent because they only ever check that they are in the page.
+  const hideStale = () => {
+    for (const other of document.querySelectorAll("beezy-overlay")) {
+      if (other !== host && other.style.display !== "none") other.style.setProperty("display", "none", "important")
+    }
+  }
   const pickLocal = window.__beezyPick
 
   const host = document.createElement("beezy-overlay")
@@ -26,7 +45,8 @@
   .hint b { font-weight: 600; }
   .hint.error { color: #dc2626; }
   [hidden] { display: none !important; }
-  .dock { position: fixed; left: 50%; bottom: 0; transform: translateX(-50%); width: 0; height: 0; border: 0; background: transparent; color-scheme: normal; pointer-events: auto; }
+  .dock { position: fixed; left: 0; top: 0; width: 0; height: 0; border: 0; background: transparent; color-scheme: normal; pointer-events: auto; }
+  .shield { position: fixed; inset: 0; pointer-events: auto; cursor: grabbing; }
   .pin { position: fixed; left: 0; top: 0; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 999px; background: var(--sky); color: #fff; font: 600 11px/18px Inter, ui-sans-serif, system-ui, sans-serif; text-align: center; box-shadow: 0 4px 6px -1px rgb(0 0 0 / .2); border: 2px solid #fff; padding: 0; pointer-events: auto; cursor: pointer; }
   .pin:hover { background: #0284c7; }
   .note { position: fixed; left: 0; top: 0; width: min(280px, calc(100vw - 16px)); background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 16px; padding: 8px 12px; box-shadow: 0 10px 15px -3px rgb(0 0 0 / .1), 0 4px 6px -4px rgb(0 0 0 / .1); pointer-events: auto; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -39,18 +59,45 @@
   <div class="pin-layer"></div>
   <div class="hint" hidden></div>
   <iframe class="dock" title="Beezy" allow="clipboard-write"></iframe>
+  <div class="shield" hidden></div>
 </div>`
   const $ = (sel) => root.querySelector(sel)
-  const ui = { hl: $(".hl"), hlLabel: $(".hl span"), rect: $(".rect"), marks: $(".mark-layer"), pins: $(".pin-layer"), hint: $(".hint"), dock: $(".dock") }
+  const ui = { shield: $(".shield"), hl: $(".hl"), hlLabel: $(".hl span"), rect: $(".rect"), marks: $(".mark-layer"), pins: $(".pin-layer"), hint: $(".hint"), dock: $(".dock") }
   document.documentElement.append(host)
+  hideStale()
+
+  let dead = false
+  const timers = []
+  function teardown() {
+    if (dead) return
+    dead = true
+    for (const timer of timers) clearInterval(timer)
+    document.documentElement.style.removeProperty("cursor")
+    host.remove()
+    if (window.__beezyOverlay?.host === host) window.__beezyOverlay = undefined
+  }
+  window.__beezyOverlay = { host, alive, teardown }
+  // Not on Beezy's own pages: the app is right there (and the side panel shows it too).
+  chrome.storage.sync.get("base").then(({ base }) => {
+    try {
+      if (base && new URL(base).origin === location.origin) teardown()
+    } catch {}
+  }, () => {})
+  /** False (and gone from the page) once the extension was reloaded under this bar. */
+  const live = () => {
+    if (!dead && !alive()) teardown()
+    return !dead
+  }
 
   const state = { picking: false, depth: 0, point: null, drag: null, marks: [], notes: [], openNote: -1, size: null }
 
-  const call = (message) =>
-    chrome.runtime.sendMessage(message).then((res) => {
+  const call = (message) => {
+    if (!live()) return Promise.reject(new Error("Beezy was updated: reload the page."))
+    return chrome.runtime.sendMessage(message).then((res) => {
       if (res?.error) throw new Error(res.error)
       return res?.value ?? res
     })
+  }
 
   // ---- The chat bar -----------------------------------------------------------------------------
 
@@ -72,7 +119,8 @@
     if (data.type === "ready") {
       bar.postMessage({ type: "page", page: pageInfo() })
       for (const message of queue.splice(0)) bar.postMessage(message)
-    } else if (data.type === "size") {
+    } else if (data.type.startsWith("drag")) onDrag(data)
+    else if (data.type === "size") {
       state.size = data
       sizeDock()
     } else if (data.type === "pick") {
@@ -89,25 +137,93 @@
     }
   }
 
+  // Where the bar sits: by default open at the bottom centre, folded at the bottom right. Dragged
+  // (by its grip, or the folded button), it keeps its spot per site: an offset from that default,
+  // x to the right and y up, kept inside the window.
+  const posKey = `barPos:${location.host}`
+  const offsets = { open: { x: 0, y: 0 }, folded: { x: 0, y: 0 } }
+  chrome.storage.local.get(posKey).then((v) => {
+    if (v?.[posKey]) Object.assign(offsets, v[posKey])
+    sizeDock()
+  }, () => {})
+  const saveOffsets = () => {
+    if (live()) void chrome.storage.local.set({ [posKey]: offsets }).catch(() => {})
+  }
+
   function sizeDock() {
     if (!state.size) return
     const width = Math.min(state.size.width, innerWidth - 8)
+    const height = Math.min(state.size.height, innerHeight)
+    const offset = offsets[state.size.open ? "open" : "folded"]
+    const left = (state.size.open ? (innerWidth - width) / 2 : innerWidth - width - 8) + offset.x
+    const top = innerHeight - height - offset.y
     ui.dock.style.width = `${width}px`
-    ui.dock.style.height = `${state.size.height}px`
-    // Closed, the button sits at the bottom right, out of the way of the page.
-    ui.dock.style.left = state.size.open ? "50%" : `${innerWidth - width / 2 - 8}px`
+    ui.dock.style.height = `${height}px`
+    ui.dock.style.left = `${Math.round(Math.min(Math.max(0, left), innerWidth - width))}px`
+    ui.dock.style.top = `${Math.round(Math.min(Math.max(0, top), innerHeight - height))}px`
   }
+
+  // A press on the bar's grip (or the folded button) arms a drag. The pointer soon leaves the small
+  // frame, and then its moves come to this page, not the frame: so the drag runs here, from moves
+  // on either side (both in screen coordinates). Past a few pixels it is a drag: a shield over the
+  // page keeps the moves coming here and away from the page and the frame.
+  let drag = null
+  const onPagePointerMove = (e) => dragMove(e.screenX, e.screenY)
+  const onPagePointerUp = () => dragEnd()
+  function dragMove(x, y) {
+    if (!drag) return
+    const dx = x - drag.x
+    const dy = y - drag.y
+    if (!drag.active) {
+      if (Math.abs(dx) + Math.abs(dy) < 5) return
+      drag.active = true
+      ui.shield.hidden = false
+      toBar({ type: "dragging" })
+    }
+    offsets[drag.part] = { x: drag.from.x + dx, y: drag.from.y - dy }
+    sizeDock()
+  }
+  function dragEnd() {
+    if (!drag) return
+    const { active, part } = drag
+    drag = null
+    ui.shield.hidden = true
+    removeEventListener("pointermove", onPagePointerMove, true)
+    removeEventListener("pointerup", onPagePointerUp, true)
+    if (!active) return
+    // Store what is actually shown: an offset pushed past the window edge is pulled back.
+    const r = ui.dock.getBoundingClientRect()
+    const defLeft = state.size.open ? (innerWidth - r.width) / 2 : innerWidth - r.width - 8
+    offsets[part] = { x: Math.round(r.left - defLeft), y: Math.round(innerHeight - r.bottom) }
+    saveOffsets()
+  }
+  function onDrag(data) {
+    const part = state.size?.open ? "open" : "folded"
+    if (data.type === "drag-arm") {
+      drag = { x: data.x, y: data.y, part, from: { ...offsets[part] }, active: false }
+      addEventListener("pointermove", onPagePointerMove, true)
+      addEventListener("pointerup", onPagePointerUp, true)
+    } else if (data.type === "drag-move") dragMove(data.x, data.y)
+    else if (data.type === "drag-up") dragEnd()
+    else if (data.type === "drag-reset") {
+      offsets[part] = { x: 0, y: 0 }
+      sizeDock()
+      saveOffsets()
+    }
+  }
+
 
   // The page can change without a load (single-page apps).
   let lastPage = ""
-  setInterval(() => {
+  timers.push(setInterval(() => {
+    if (!live()) return
     const info = pageInfo()
     const key = `${info.url}|${info.title}|${info.height}`
     if (key !== lastPage && bar) {
       lastPage = key
       bar.postMessage({ type: "page", page: info })
     }
-  }, 1000)
+  }, 1000))
 
   // ---- Picking ----------------------------------------------------------------------------------
 
@@ -173,14 +289,14 @@
   }
 
   const swallow = (event) => {
-    if (!state.picking || ours(event)) return
+    if (dead || !state.picking || ours(event)) return
     event.preventDefault()
     event.stopImmediatePropagation()
   }
   for (const type of ["click", "dblclick", "auxclick", "pointerdown", "pointerup", "contextmenu", "mousedown", "mouseup"]) {
     window.addEventListener(type, (event) => {
       swallow(event)
-      if (!state.picking || ours(event) || event.button !== 0) return
+      if (dead || !state.picking || ours(event) || event.button !== 0) return
       // Cancelling pointerdown suppresses the mouse events after it, so the pointer events drive picking.
       if (type === "pointerdown") state.drag = { x: event.clientX, y: event.clientY, moved: false }
       if (type === "pointerup" && state.drag) {
@@ -195,7 +311,7 @@
     }, true)
   }
   window.addEventListener("mousemove", (event) => {
-    if (!state.picking) return
+    if (dead || !state.picking) return
     if (ours(event)) return void (ui.hl.hidden = true)
     const { clientX: x, clientY: y } = event
     if (state.drag) {
@@ -221,7 +337,7 @@
     return true
   }
   window.addEventListener("keydown", (event) => {
-    if (state.picking && onKey(event.key)) {
+    if (!dead && state.picking && onKey(event.key)) {
       event.preventDefault()
       event.stopImmediatePropagation()
     }
@@ -289,7 +405,9 @@
     queued = true
     requestAnimationFrame(() => {
       queued = false
+      if (!live()) return
       if (!host.isConnected) document.documentElement.append(host)
+      hideStale()
       sizeDock()
       if (state.marks.length) renderMarks()
       if (state.notes.length) renderPins()
@@ -298,11 +416,12 @@
   addEventListener("scroll", relayout, { capture: true, passive: true })
   addEventListener("resize", relayout, { passive: true })
   // Pages re-render under us (hot reload after an edit, for one).
-  setInterval(relayout, 500)
+  timers.push(setInterval(relayout, 500))
 
   // ---- The toolbar button and the context menu ----------------------------------------------------
 
   chrome.runtime.onMessage.addListener((message) => {
+    if (!live()) return
     if (message.type === "toggle-pick") {
       toBar({ type: "open" })
       if (state.picking) stopPicking()

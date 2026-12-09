@@ -3,6 +3,8 @@
 The extension in [`extension/`](../extension) brings Beezy into your own browser: Chrome, Edge, Brave and other Chromium browsers, version 116 or later. In Edge, load it from `edge://extensions`.
 
 - **Chat bar.** A chat bar at the bottom of the page uses the same components as the app: the shared browser's ask box and the app's Markdown. Ask about the page, and the answer shows above the bar, with numbered buttons for earlier questions. Fold the bar into a small button at the bottom right. Open or folded applies to every tab.
+- **Stop and new session.** While the agent works, ■ in the bar stops it; otherwise + starts a new session (the next question starts it). The bar follows its session passively, so deleting the session in Beezy works while the bar is open: the bar then starts over.
+- **Moving the bar.** When it covers part of a page, drag the bar by its grip (⋮⋮, left of the project picker), or drag the folded button. The spot is kept per site and stays inside the window. Double-click the grip to put the bar back.
 - **One conversation across tabs and sites.** The conversation follows you from tab to tab and site to site, so you can gather information from several pages in one session. Each question says which page it was asked on, and pinned notes only show on that page. **+** in an answer starts a new conversation, for every tab.
 - **Project picker.** Choose which project your questions go to. The default is the project whose folder holds the site's folder (see setup). Switching project starts a new conversation, since a conversation belongs to one project.
 - **Picking.** Use the ⌖ button in the bar, the toolbar button, or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>:
@@ -43,7 +45,7 @@ A conversation is a session named `🧭 <title of the page it started on>`. It i
   - the frame that holds the chat bar, sized to what the bar needs so the rest of the page stays clickable.
 
   It talks to the bar over a private `MessageChannel`. Page scripts can see neither the frame nor the messages.
-- **`pick-main.js`** is the shared browser's picker (`PICK` in `server/src/browser.ts`), copied by `node extension/scripts/build.mjs`. It runs in the page itself, where it can read React's and Vue's source locations.
+- **`pick-main.js`** and **`pick-local.js`** are the shared browser's picker (`PICK` in `server/src/browser.ts`), copied by `node extension/scripts/build.mjs`. `pick-main.js` runs in the page itself, where it can read React's and Vue's source locations; `pick-local.js` runs next to `content.js` for the hover highlight. They are two files on purpose: a file registered for both worlds is injected only once.
 - **`overlay/`** is built from `web/src/extension/` by `web/vite.extension.config.ts`. It is the chat bar, made of the app's own components (`BrowserAsk`, `Markdown`, `Button`).
   - In a page's frame it is a third party. Edge gives it neither storage nor Beezy's cookie there, so its API requests go through the service worker: `setApiTransport` in `web/src/lib/api.ts`.
   - It reads the session with `repliesOf` in `web/src/extension/replies.ts`.
@@ -60,7 +62,7 @@ A conversation is a session named `🧭 <title of the page it started on>`. It i
 
 ## Tests
 
-`npm run test:extension` checks that `pick-main.js` is current, then runs `extension/test/e2e.mjs`. The test loads the extension into Playwright's Chromium against a stand-in Beezy. Set `BROWSER_CHANNEL=msedge` to use an installed Edge. It covers:
+`npm run test:extension` checks that `pick-main.js` and `pick-local.js` are current, then runs `extension/test/e2e.mjs`. The test loads the extension into Playwright's Chromium against a stand-in Beezy. Set `BROWSER_CHANNEL=msedge` to use an installed Edge. It covers:
 - the login from the extension, the bar and the side panel;
 - a pick with its screenshot;
 - the streamed answer in the bar, with a pinned note;

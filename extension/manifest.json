@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Beezy",
-  "version": "0.1.0",
+  "version": "0.1.3",
   "description": "A Beezy chat bar on any page: ask your agent about it, pick elements to ask about, and see notes pinned on the page.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAlFnbVwAfxsMqHIu404uPHdn7ogl4crcXktI9wbA3LU1ntQhydCotnZdFFbXDzym3UKLoVjjjuhYNG5EMKF53HsiY07ajM7vRILLAcowomMQyx98LPVO2lnP1JARIiwm44WojGMX2la/lWrU4AwVOGzS5213am6JDn4oGBM3dWRImYuVnDy+IPp/bkjeCZ2tFeq0CFviqvTU1DKxpRJZBlBdSyCT0sJ/WWTdexgaMse4AfuhXkMiIiQCgLsHvrS3J6IhGaakPAcIopDnJxpd0pDbvVtkx8aZ59GkZzldzoJS6y4ghmkQ2Gm7ARPIatLkGJGiEAxir+3hMQG+M1iIRvwIDAQAB",
   "minimum_chrome_version": "116",

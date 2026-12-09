@@ -202,18 +202,31 @@ class Hub {
 		else this.finish(key, { kind: "finished", text: contentText(last?.content), message: last });
 	}
 
+	/**
+	 * Passive followers per session: the browser extension's chat bar follows its conversation in
+	 * whatever tab is in front. Someone viewing a session blocks deleting it; a passive follower does
+	 * not (it is told about the deletion and starts afresh), or a bar in any tab would keep the
+	 * session from ever being deleted.
+	 */
+	private passive = new Map<Response, string>();
+
+	/** People viewing a session (passive followers left out). */
 	count(key: string) {
-		return platform().realtime.subscribers(key);
+		let passive = 0;
+		for (const k of this.passive.values()) if (k === key) passive++;
+		return Math.max(0, platform().realtime.subscribers(key) - passive);
 	}
 
-	add(key: string, res: Response) {
-		this.viewers.get(res)?.();
+	add(key: string, res: Response, options: { passive?: boolean } = {}) {
+		this.remove(key, res);
 		this.viewers.set(res, platform().realtime.subscribe(key, (event) => send(res, event)));
+		if (options.passive) this.passive.set(res, key);
 	}
 
 	remove(_key: string, res: Response) {
 		this.viewers.get(res)?.();
 		this.viewers.delete(res);
+		this.passive.delete(res);
 	}
 
 	broadcast(key: string, event: SessionEvent | { type: string; [k: string]: unknown }) {
@@ -866,7 +879,8 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 	router.get("/sessions/:key/events", async (req, res) => {
 		const { key, meta, adapter } = load(req);
 		openStream(req, res, () => hub.remove(key, res));
-		hub.add(key, res);
+		// ?passive=1: the extension's chat bar, which must not keep the session from being deleted.
+		hub.add(key, res, { passive: req.query.passive === "1" });
 		const live = adapter.live(meta.id);
 		if (live && hub.isAttached(key, live)) send(res, { type: "state", state: hub.state(key, live.state) });
 		else if (live) hub.attach(key, live);
