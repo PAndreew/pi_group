@@ -73,7 +73,7 @@ function StepBody({ step }: { step: Step }) {
       </Section>
     ) : (
       <Section title={isError ? "Error" : title}>
-        <CodeBlock code={out || "(empty)"} wrap className={isError ? "text-destructive" : undefined} />
+        <CodeBlock copy code={out || "(empty)"} wrap className={isError ? "text-destructive" : undefined} />
       </Section>
     )
 
@@ -89,7 +89,7 @@ function StepBody({ step }: { step: Step }) {
       return (
         <div className="space-y-4">
           <Section title={tr("ui.command-890189")}>
-            <CodeBlock code={String(args.command ?? step.toolCall?.partialArgs ?? "")} language="bash" wrap />
+            <CodeBlock copy code={String(args.command ?? step.toolCall?.partialArgs ?? "")} language="bash" wrap />
           </Section>
           {args.timeout && <div className="text-xs text-muted-foreground">{tr("ui.timeout-8008ae")} {args.timeout}s</div>}
           {outBlock()}
@@ -110,7 +110,7 @@ function StepBody({ step }: { step: Step }) {
           <ResultImages step={step} />
           {step.result && !isError ? (
             <Section title={tr("ui.content-4f9be0")}>
-              <CodeBlock code={out} language={path ? languageFor(path) : undefined} />
+              <CodeBlock copy code={out} language={path ? languageFor(path) : undefined} />
             </Section>
           ) : (
             outBlock()
@@ -142,7 +142,7 @@ function StepBody({ step }: { step: Step }) {
             <code className="text-sm break-all">{path}</code>
           </Section>
           <Section title={tr("ui.content-4f9be0")}>
-            <CodeBlock code={String(args.content ?? step.toolCall?.partialArgs ?? "")} language={path ? languageFor(path) : undefined} />
+            <CodeBlock copy code={String(args.content ?? step.toolCall?.partialArgs ?? "")} language={path ? languageFor(path) : undefined} />
           </Section>
           {(step.result || step.status === "running") && outBlock("Result")}
         </div>
@@ -151,7 +151,7 @@ function StepBody({ step }: { step: Step }) {
       return (
         <div className="space-y-4">
           <Section title={`Arguments · ${step.toolCall?.name ?? step.result?.toolName ?? "tool"}`}>
-            <CodeBlock code={step.toolCall?.partialArgs && !Object.keys(args).length ? step.toolCall.partialArgs : JSON.stringify(args, null, 2)} language="json" wrap />
+            <CodeBlock copy code={step.toolCall?.partialArgs && !Object.keys(args).length ? step.toolCall.partialArgs : JSON.stringify(args, null, 2)} language="json" wrap />
           </Section>
           <ResultImages step={step} />
           {outBlock("Result")}

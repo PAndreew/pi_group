@@ -7,7 +7,7 @@ import rehypeKatex from "rehype-katex"
 import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math-extended"
 import "katex/dist/katex.min.css"
-import { CopyCode, InPre } from "@/components/copy-code"
+import { CopyBlockButton, CopyCode, InPre } from "@/components/copy-code"
 import { FileReference } from "@/components/file-reference"
 import { ImageGallery } from "@/components/image-gallery"
 import { WebLink } from "@/components/web-link"
@@ -92,7 +92,13 @@ export const Markdown = memo(function Markdown({ text, className, base, mode = "
               const urls = previewUrls(block.source)
               if (urls.length) return <div className="grid gap-2">{urls.map((url) => <LinkPreviewCard key={url} url={url} />)}</div>
             }
-            return <pre {...props}><InPre.Provider value={true}>{children}</InPre.Provider></pre>
+            const source = node ? textOf(node).replace(/\n$/, "") : ""
+            return (
+              <div className="code-block group/block relative">
+                <pre {...props}><InPre.Provider value={true}>{children}</InPre.Provider></pre>
+                {source.trim() && <CopyBlockButton text={() => source} />}
+              </div>
+            )
           },
           code: (props) => <MessageCode {...props} mode={mode} />,
           // A paragraph of only images becomes a gallery that opens full screen.

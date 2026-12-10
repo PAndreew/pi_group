@@ -1,5 +1,6 @@
 import hljs from "highlight.js/lib/common"
 import { memo, useMemo } from "react"
+import { CopyBlockButton } from "@/components/copy-code"
 import { cn } from "@/lib/utils"
 
 const EXT_LANG: Record<string, string> = {
@@ -24,11 +25,14 @@ export const CodeBlock = memo(function CodeBlock({
   language,
   className,
   wrap = false,
+  copy = false,
 }: {
   code: string
   language?: string
   className?: string
   wrap?: boolean
+  /** A copy button in the top right corner. */
+  copy?: boolean
 }) {
   const html = useMemo(() => {
     if (code.length > 400_000) return undefined
@@ -39,9 +43,16 @@ export const CodeBlock = memo(function CodeBlock({
     }
     return undefined
   }, [code, language])
-  return (
+  const pre = (
     <pre className={cn("scrollbar-thin overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-relaxed", wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre", className)}>
       {html !== undefined ? <code dangerouslySetInnerHTML={{ __html: html }} /> : <code>{code}</code>}
     </pre>
+  )
+  if (!copy || !code.trim()) return pre
+  return (
+    <div className="group/block relative">
+      {pre}
+      <CopyBlockButton text={() => code} />
+    </div>
   )
 })

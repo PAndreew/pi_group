@@ -167,6 +167,9 @@ html[data-editing] body { padding-bottom: 0; }
 .prose-pi :where(p, ul, ol, pre, blockquote, table) {
   @apply my-2;
 }
+/* A fenced block sits in a wrapper that holds its copy button; the wrapper takes the margin. */
+.prose-pi :where(.code-block) { @apply my-2; }
+.prose-pi :where(.code-block > pre) { @apply my-0; }
 .prose-pi :where(h1) { @apply mt-4 mb-2 text-xl font-semibold; }
 .prose-pi :where(h2) { @apply mt-4 mb-2 text-lg font-semibold; }
 .prose-pi :where(h3, h4) { @apply mt-3 mb-1 font-semibold; }
