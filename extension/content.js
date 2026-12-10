@@ -45,7 +45,7 @@
   .hint b { font-weight: 600; }
   .hint.error { color: #dc2626; }
   [hidden] { display: none !important; }
-  .dock { position: fixed; left: 0; top: 0; width: 0; height: 0; border: 0; background: transparent; color-scheme: normal; pointer-events: auto; }
+  .dock { position: fixed; left: 0; top: 0; width: 0; height: 0; border: 0; background: transparent; color-scheme: light; pointer-events: auto; }
   .shield { position: fixed; inset: 0; pointer-events: auto; cursor: grabbing; }
   .pin { position: fixed; left: 0; top: 0; width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 999px; background: var(--sky); color: #fff; font: 600 11px/18px Inter, ui-sans-serif, system-ui, sans-serif; text-align: center; box-shadow: 0 4px 6px -1px rgb(0 0 0 / .2); border: 2px solid #fff; padding: 0; pointer-events: auto; cursor: pointer; }
   .pin:hover { background: #0284c7; }
@@ -104,7 +104,32 @@
   let bar = null
   const queue = []
   const toBar = (message) => (bar ? bar.postMessage(message) : queue.push(message))
-  const pageInfo = () => ({ url: location.href, title: document.title, height: innerHeight })
+  const pageInfo = () => ({ url: location.href, title: document.title, height: innerHeight, dark: pageIsDark() })
+
+  /** Any CSS colour (oklch, color(), named…) as [r, g, b, a], through a 1×1 canvas. */
+  const paint = document.createElement("canvas").getContext("2d", { willReadFrequently: true })
+  function rgba(color) {
+    paint.clearRect(0, 0, 1, 1)
+    paint.fillStyle = "#0000"
+    paint.fillStyle = color
+    paint.fillRect(0, 0, 1, 1)
+    return [...paint.getImageData(0, 0, 1, 1).data]
+  }
+  /** Whether the page right under the bar is dark: the first solid background there, else the canvas. */
+  function pageIsDark() {
+    const r = ui.dock.getBoundingClientRect()
+    const x = r.width ? r.left + r.width / 2 : innerWidth / 2
+    const y = r.height ? r.bottom - 8 : innerHeight - 24
+    const under = document.elementsFromPoint(Math.max(0, x), Math.max(0, y)).find((el) => el !== host)
+    for (let el = under; el; el = el.parentElement) {
+      const [red, green, blue, alpha] = rgba(getComputedStyle(el).backgroundColor)
+      if (alpha > 128) return 0.2126 * red + 0.7152 * green + 0.0722 * blue < 128
+    }
+    // Nothing painted: the canvas, dark when the page asks for a dark colour scheme.
+    const css = getComputedStyle(document.documentElement).colorScheme
+    const scheme = css && css !== "normal" ? css : document.querySelector('meta[name="color-scheme"]')?.content ?? ""
+    return /dark/.test(scheme) && (!/light/.test(scheme) || matchMedia("(prefers-color-scheme: dark)").matches)
+  }
 
   ui.dock.addEventListener("load", () => {
     const channel = new MessageChannel()
@@ -218,7 +243,7 @@
   timers.push(setInterval(() => {
     if (!live()) return
     const info = pageInfo()
-    const key = `${info.url}|${info.title}|${info.height}`
+    const key = `${info.url}|${info.title}|${info.height}|${info.dark}`
     if (key !== lastPage && bar) {
       lastPage = key
       bar.postMessage({ type: "page", page: info })

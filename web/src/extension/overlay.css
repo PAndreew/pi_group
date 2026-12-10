@@ -11,5 +11,14 @@ body {
   padding: 0 !important;
 }
 :root {
-  color-scheme: normal;
+  /* As the frame element (content.js): when the two differ, the browser paints the frame opaque
+     (a white rectangle around the bar on dark pages). */
+  color-scheme: light;
+}
+/* The bar's surfaces get an edge that stands out from the page: white on dark pages, black on light ones. */
+html[data-site] [data-edge] {
+  border: 1.5px solid #000;
+}
+html[data-site="dark"] [data-edge] {
+  border-color: #fff;
 }

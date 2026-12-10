@@ -11,6 +11,7 @@ import { CopyBlockButton, CopyCode, InPre } from "@/components/copy-code"
 import { FileReference } from "@/components/file-reference"
 import { ImageGallery } from "@/components/image-gallery"
 import { WebLink } from "@/components/web-link"
+import { PageNotesCard, parsePageNotes } from "@/components/page-notes"
 import { Chart, LinkPreviewCard } from "@/components/rich-blocks"
 import { SurfaceActionBlock } from "@/components/surface-actions"
 import { api } from "@/lib/api"
@@ -88,6 +89,10 @@ export const Markdown = memo(function Markdown({ text, className, base, mode = "
             const block = mode === "agent" ? fence(node) : undefined
             if (block?.language === "chart") return <ChartBlock source={block.source} />
             if (block?.language === "beezy-action") return <SurfaceActionBlock source={block.source} />
+            if (block?.language === "page-notes") {
+              const notes = parsePageNotes(block.source)
+              if (notes) return <PageNotesCard notes={notes} />
+            }
             if (block?.language === "preview") {
               const urls = previewUrls(block.source)
               if (urls.length) return <div className="grid gap-2">{urls.map((url) => <LinkPreviewCard key={url} url={url} />)}</div>

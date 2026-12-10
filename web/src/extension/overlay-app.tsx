@@ -17,7 +17,8 @@ declare const chrome: any
 /** linked: the session open in Beezy (followed by the service worker), whatever its project. */
 type Thread = { key: string; path?: string; projectId?: string; origin?: string; linked?: boolean }
 export type Hello = { tabId: number; windowId: number; base: string; siteFolder: string; thread?: Thread; everywhere: boolean }
-type Page = { url: string; title: string; height: number }
+/** dark: the page under the bar is dark (content.js), for the bar's edge. */
+type Page = { url: string; title: string; height: number; dark?: boolean }
 type SessionEvent = { type: string; [key: string]: any } // eslint-disable-line @typescript-eslint/no-explicit-any
 
 const EMPTY: SessionState = { messages: [], partial: null, toolOutputs: {}, runningTools: [], running: false, queue: { steering: [], followUp: [] }, dialogs: [], live: false }
@@ -208,6 +209,11 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
     return () => pagePort.removeEventListener("message", onMessage)
   }, [pagePort]) // eslint-disable-line react-hooks/exhaustive-deps
 
+
+  // A white edge on dark pages, a black one on light pages (overlay.css), so the bar stands out.
+  useEffect(() => {
+    document.documentElement.dataset.site = page.dark ? "dark" : "light"
+  }, [page.dark])
 
   useEffect(() => {
     api.projects().then(({ projects }) => setProjects(projects), (e: { status?: number }) => e.status === 401 && setSignedOut(true))
@@ -438,7 +444,7 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
   return (
     <div ref={root} className={cn("flex w-full flex-col items-center", !open && "touch-none")} data-session={key ?? ""} onPointerDown={onPointerDown}>
       {open && !everywhere && !tipDismissed && (
-        <div className="mx-2 mt-2 flex w-full max-w-xl items-center gap-2 rounded-full border bg-background py-1 pr-1 pl-3.5 text-xs text-muted-foreground shadow">
+        <div data-edge className="mx-2 mt-2 flex w-full max-w-xl items-center gap-2 rounded-full border bg-background py-1 pr-1 pl-3.5 text-xs text-muted-foreground shadow">
           <span className="min-w-0 flex-1 truncate">Keep this chat when you switch tabs or open other sites?</span>
           <Button type="button" size="sm" className="h-7 rounded-full" onClick={allowEveryTab}>Allow on all sites</Button>
           <button type="button" onClick={dismissTip} className="rounded-full p-1 hover:bg-accent hover:text-foreground" aria-label="Not now" title="Not now">

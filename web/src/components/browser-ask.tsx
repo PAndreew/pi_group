@@ -91,7 +91,7 @@ export function BrowserAsk({
   return (
     <div className={cn("pointer-events-none absolute inset-x-0 bottom-20 z-10 flex flex-col items-center gap-2 px-3", className)}>
       {answer && (
-        <section aria-label={tr("ui.browser-answer-7c8e07")} className={cn("pointer-events-auto flex max-h-[40vh] min-h-0 w-full max-w-xl flex-col rounded-2xl border bg-background shadow-lg", answerClassName)}>
+        <section data-edge aria-label={tr("ui.browser-answer-7c8e07")} className={cn("pointer-events-auto flex max-h-[40vh] min-h-0 w-full max-w-xl flex-col rounded-2xl border bg-background shadow-lg", answerClassName)}>
           <div className="flex items-center gap-2 px-3.5 pt-2 text-xs">
             <span className="font-semibold text-gray-500 dark:text-gray-300">Beezy</span>
             {answer.running && <span className="running-shimmer">{tr("ui.running-7ef25a")}</span>}
@@ -110,7 +110,7 @@ export function BrowserAsk({
         </section>
       )}
       {replies.length > 0 && (
-        <div aria-label={tr("ui.browser-conversation-history-51085c")} role="group" className="pointer-events-auto flex max-w-full gap-1.5 overflow-x-auto rounded-full bg-background/95 p-1 shadow">
+        <div data-edge aria-label={tr("ui.browser-conversation-history-51085c")} role="group" className="pointer-events-auto flex max-w-full gap-1.5 overflow-x-auto rounded-full bg-background/95 p-1 shadow">
           {replies.map((reply, index) => (
             <Button key={reply.id} type="button" size="icon-sm" variant={answer?.id === reply.id ? "default" : "outline"} className={cn("shrink-0 rounded-full", reply.running && "step-shimmer")} aria-busy={reply.running || undefined} aria-expanded={answer?.id === reply.id} aria-label={`Question ${index + 1}: ${reply.question.slice(0, 100)}`} title={reply.question.slice(0, 100)} onClick={() => setExpanded(answer?.id === reply.id ? null : reply.id)}>
               {index + 1}
@@ -118,9 +118,10 @@ export function BrowserAsk({
           ))}
         </div>
       )}
-      {open && quote && <div className="pointer-events-auto flex w-full max-w-lg items-start gap-2 rounded-lg bg-background p-2 text-sm shadow"><blockquote className="line-clamp-3 min-w-0 flex-1 break-words">{quote}</blockquote><Button type="button" size="icon-sm" variant="ghost" onClick={onRemoveQuote} aria-label={tr("ui.remove-selected-text-5bb410")}><X /></Button></div>}
+      {open && quote && <div data-edge className="pointer-events-auto flex w-full max-w-lg items-start gap-2 rounded-lg bg-background p-2 text-sm shadow"><blockquote className="line-clamp-3 min-w-0 flex-1 break-words">{quote}</blockquote><Button type="button" size="icon-sm" variant="ghost" onClick={onRemoveQuote} aria-label={tr("ui.remove-selected-text-5bb410")}><X /></Button></div>}
       {open ? (
         <form
+          data-edge
           data-composer-box={composer || undefined}
           className={cn("pointer-events-auto w-full max-w-xl", composer ? "rounded-[28px] shadow-[0_2px_8px_rgba(0,0,0,0.12)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.4)]" : "rounded-2xl border bg-background p-2 shadow-lg")}
           onSubmit={(e) => {
@@ -170,6 +171,7 @@ export function BrowserAsk({
         <Button
           type="button"
           size="icon"
+          data-edge
           className={cn("pointer-events-auto size-11 rounded-full shadow-lg", picks.length > 0 && "ring-2 ring-sky-500")}
           onClick={() => onOpenChange(true)}
           aria-label={tr("ui.ask-about-this-page-fd49bd")}
