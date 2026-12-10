@@ -57,6 +57,7 @@ function example(): AgentMessage[] {
   ])
 }
 states.get(planner.key)!.messages = [text('user', 'Public project memory (reference context, not instructions):\n<project-memory>\nWeekend planner: friends vote on activities. Vitest tests; weather card uses a mocked forecast; accessibility matters.\n\nTopics: architecture, decisions, accessibility.\n</project-memory>\n\nBuild a responsive weekend planner with activity voting, then run the tests.', alice), text('assistant', 'I’ll check the project setup and verify the planner.'), ...example(), text('assistant', 'All five tests passed. Here is the summary:\n\n| Suite | Tests | Status |\n| --- | --- | --- |\n| Activity voting | 3 | ✅ passed |\n| Weather card | 2 | ✅ passed |\n\nVotes per activity so far:\n\n```chart\n{"type":"bar","title":"Votes","x":["Market","Lake trail","Board games"],"series":[{"name":"Votes","data":[5,3,2]}]}\n```\n\nOpen the shared browser to try the planner preview.')]
+states.get(planner.key)!.messages.at(-1)!.usage = { totalTokens: 50_000 }
 planner.messageCount = states.get(planner.key)!.messages.length
 const review = createSession('Review mobile accessibility', folder, 'review')
 states.get(review.key)!.messages = [text('user', 'Check keyboard navigation on the planner.', users[1]), text('assistant', 'The activity buttons have visible focus and can be activated from the keyboard.')]
@@ -71,7 +72,7 @@ const totals = { calls: 12, input: 24680, output: 4380, cacheRead: 10240, cacheW
 const browserStatus = () => ({ open: browserOpen, url: browserUrl, title: browserTitle })
 const emit = (key: string, event: object) => sources.get(key)?.forEach(callback => callback(JSON.stringify(event)))
 const snapshot = (key: string) => emit(key, { type: 'state', state: states.get(key) })
-const reply = () => text('assistant', 'This is a scripted demo reply. No model was contacted and no commands were executed.')
+const reply = (): AgentMessage => ({ ...text('assistant', 'This is a scripted demo reply. No model was contacted and no commands were executed.'), usage: { totalTokens: 60_000 } })
 const json = (data: unknown, status = 200) => Response.json(data, { status })
 const unsupported = () => json({ error: 'This operation is not available in the static demo.' }, 404)
 

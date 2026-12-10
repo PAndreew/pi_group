@@ -625,6 +625,10 @@
     "permission.modeTitle": "Engedélymód: automatikusan a Claude Code dönt és letiltja a kockázatos lépéseket; kézi módban téged kérdez",
     "permission.auto": "automatikus",
     "permission.manual": "kézi",
-    "composer.runtime": "A válaszokat ez adja: {name}"
+    "composer.runtime": "A válaszokat ez adja: {name}",
+    "composer.contextWindow": "Kontextusablak",
+    "composer.contextUnavailable": "A használati adatok akkor jelennek meg, ha a modell jelenti őket",
+    "composer.contextRemaining": "Körülbelül {percent} maradt",
+    "composer.contextTokens": "{remaining} / {capacity} token maradt a modell utolsó válasza után"
   }
 }

@@ -625,6 +625,10 @@
     "permission.modeTitle": "Permission mode: auto lets Claude Code decide and blocks risky steps; manual asks you",
     "permission.auto": "auto",
     "permission.manual": "manual",
-    "composer.runtime": "Answers come from {name}"
+    "composer.runtime": "Answers come from {name}",
+    "composer.contextWindow": "Context window",
+    "composer.contextUnavailable": "Usage unavailable until the model reports it",
+    "composer.contextRemaining": "About {percent} remaining",
+    "composer.contextTokens": "{remaining} of {capacity} tokens left after the last model response"
   }
 }

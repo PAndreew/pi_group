@@ -8,6 +8,7 @@ import { useAuth } from "@/hooks/use-auth"
 import { useSessionStream } from "@/hooks/use-session-stream"
 import { api, type ModelInfo } from "@/lib/api"
 import { ProviderLogo } from "@/components/provider-logo"
+import { ContextWindowIndicator } from "@/components/context-window-indicator"
 import { cn } from "@/lib/utils"
 
 export interface ComposerConfig { harness?: string; model?: { provider: string; id: string }; thinkingLevel?: string }
@@ -98,6 +99,7 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
     onDraftChange({ harness, model: { provider: selected.provider, id: selected.id }, thinkingLevel: levels.includes(saved?.thinkingLevel ?? "") ? saved!.thinkingLevel : levels[0] })
   }, [models, modelsBy, sessionKey, draft, onDraftChange, harness, user])
   const model = models.find((m) => m.id === state?.model?.id && m.provider === state?.model?.provider)
+  const contextWindow = model?.contextWindow ?? 0
   const level = state?.thinkingLevel ?? "off"
   const logo = HARNESS_LOGO[(sessionKey ? sessionHarness : harness) ?? ""]
   // Sessions from before a runtime had models (Claude Code) run its default: the runtime names it.
@@ -119,9 +121,9 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
   }
   return <>
     <span ref={anchor} className="hidden" />
-    {modelTarget && createPortal(<DropdownMenu onOpenChange={(open) => { if (open) setExpanded(harness) }}>
+    {modelTarget && createPortal(<><DropdownMenu onOpenChange={(open) => { if (open) setExpanded(harness) }}>
       <DropdownMenuTrigger asChild>
-        <button type="button" aria-label={tr("ui.current-session-model-f555c9")} title={logo ? tr("composer.runtime", { name: logo.label }) : undefined} className="inline-flex max-w-full items-center gap-1.5 px-2 py-1 text-xs text-foreground hover:text-foreground disabled:opacity-75" disabled={disabled || locked || busy || (runtimes ? !available.length : !models.length)}>
+        <button type="button" aria-label={tr("ui.current-session-model-f555c9")} title={logo ? tr("composer.runtime", { name: logo.label }) : undefined} className="inline-flex min-w-0 max-w-full items-center gap-1.5 px-2 py-1 text-xs text-foreground hover:text-foreground disabled:opacity-75" disabled={disabled || locked || busy || (runtimes ? !available.length : !models.length)}>
           {logo && <img src={`${import.meta.env.BASE_URL}${logo.src}`} alt={logo.label} className="size-3.5 shrink-0 object-contain" />}
           <span className="truncate">{modelLabel ?? "Model"}</span>
         </button>
@@ -156,7 +158,11 @@ export function ComposerControls({ sessionKey, onCamera, onAttach, browser, disa
           }
         }}><ProviderLogo model={m} /><span className="flex-1">{m.name}</span>{state?.model?.provider === m.provider && state?.model?.id === m.id && <Check className="size-3.5" />}</DropdownMenuItem>)}
       </DropdownMenuContent>
-    </DropdownMenu>, modelTarget)}
+    </DropdownMenu>
+      {sessionKey && liveState && model && Number.isFinite(contextWindow) && contextWindow > 0 && (
+        <ContextWindowIndicator messages={liveState.messages} model={model} capacity={contextWindow} />
+      )}
+    </>, modelTarget)}
     <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { onCamera(Array.from(e.target.files ?? [])); e.target.value = "" }} />
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
