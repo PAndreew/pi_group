@@ -14,7 +14,8 @@ import { repliesOf } from "./replies"
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 declare const chrome: any
 
-type Thread = { key: string; path?: string; projectId?: string; origin?: string }
+/** linked: the session open in Beezy (followed by the service worker), whatever its project. */
+type Thread = { key: string; path?: string; projectId?: string; origin?: string; linked?: boolean }
 export type Hello = { tabId: number; windowId: number; base: string; siteFolder: string; thread?: Thread; everywhere: boolean }
 type Page = { url: string; title: string; height: number }
 type SessionEvent = { type: string; [key: string]: any } // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -47,6 +48,10 @@ const extensionAlive = () => {
   }
 }
 
+/** The app's message box (ComposerBox) at desktop size: 32px round buttons with 18px icons. */
+const ICON = "size-[18px]"
+const ICON_BUTTON = "grid size-8 shrink-0 place-items-center rounded-full hover:bg-accent focus-visible:ring-2 disabled:opacity-50"
+
 const inside = (folder: string, root: string) => !root || folder === root || folder.startsWith(`${root}/`)
 
 /** The project a site's questions go to by default: the one whose folder holds the site's folder. */
@@ -73,6 +78,8 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
   const [visible, setVisible] = useState(document.visibilityState === "visible")
   const [everywhere, setEverywhere] = useState(hello.everywhere)
   const [tipDismissed, setTipDismissed] = useState(true)
+  /** Beezy is open in the side panel or a tab (the service worker keeps this in session storage). */
+  const beezyOpen = useRef(false)
   const worker = useRef<{ postMessage: (m: unknown) => void } | null>(null)
   const root = useRef<HTMLDivElement>(null)
   const origin = page.url ? new URL(page.url).origin : ""
@@ -93,10 +100,12 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
       if (v.barOpen === false && !opened.current) setOpen(false)
       setTipDismissed(v.everyTabTip === false)
     })
+    void chrome.storage.session.get("beezyOpen").then((v: { beezyOpen?: boolean }) => (beezyOpen.current = Boolean(v.beezyOpen)))
     // Other tabs: folding, and the conversation (asked, or a new one started, anywhere).
     const onChange = (changes: Record<string, { newValue?: unknown }>, area: string) => {
       if (area === "local" && changes.barOpen) setOpen(changes.barOpen.newValue !== false)
       if (area === "session" && changes.thread) setThread(changes.thread.newValue as Thread | undefined)
+      if (area === "session" && changes.beezyOpen) beezyOpen.current = Boolean(changes.beezyOpen.newValue)
       if (area === "sync" && changes.everywhere) setEverywhere(Boolean(changes.everywhere.newValue))
     }
     chrome.storage.onChanged.addListener(onChange)
@@ -107,6 +116,12 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
       document.removeEventListener("visibilitychange", onVisibility)
     }
   }, [])
+
+  const key = thread?.key
+  /** The conversation shown; events of another one (a stream still closing) are dropped. */
+  const shownKey = useRef(key)
+  /** This bar sent the question that started the conversation now shown, so it keeps showing it. */
+  const asking = useRef(false)
 
   // The service worker: asks, and the session's events; it is restarted by the browser now and then.
   // Only the tab in front follows the session; the others catch up when they come to the front.
@@ -119,8 +134,15 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
       port = chrome.runtime.connect({ name: "beezy" })
       worker.current = port
       port.onMessage.addListener((message: SessionEvent) => {
-        if (message.type === "event") setState((s) => reduce(s, message.event))
-        else if (message.type === "asked") setThread((t) => ({ ...t, key: message.key, path: message.path, projectId: message.projectId }))
+        // Only the conversation shown: a stream of the one before may still be closing.
+        if (message.type === "event") {
+          if (message.key === shownKey.current) setState((s) => reduce(s, message.event))
+        }
+        else if (message.type === "asked") {
+          // Asked in the conversation already shown: no switch is coming that would take the flag down.
+          if (message.key === shownKey.current) asking.current = false
+          setThread((t) => ({ ...t, key: message.key, path: message.path, projectId: message.projectId }))
+        }
         else if (message.type === "error") {
           setPending(undefined)
           setError(message.error)
@@ -156,10 +178,6 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
   }, [visible])
 
   // Another conversation: start from its own history.
-  const key = thread?.key
-  const shownKey = useRef(key)
-  /** This bar sent the question that started the conversation now shown, so it keeps showing it. */
-  const asking = useRef(false)
   useEffect(() => {
     if (shownKey.current === key) return
     shownKey.current = key
@@ -312,12 +330,25 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
     )
   }
 
-  const newThread = () => {
-    worker.current?.postMessage({ type: "new-thread" })
-    setThread(undefined)
+  const reset = () => {
     setPending(undefined)
     setError(undefined)
     setState(EMPTY)
+  }
+  /** Another project: the next question starts a new conversation there. */
+  const newThread = () => {
+    worker.current?.postMessage({ type: "new-thread" })
+    setThread(undefined)
+    reset()
+  }
+  /**
+   * +: a new empty session, opened in Beezy. With Beezy closed it opens in the side panel, which
+   * has to be opened right from the click (the user's gesture); the worker then points it there.
+   */
+  const newSession = () => {
+    if (!beezyOpen.current) chrome.sidePanel.open({ windowId: hello.windowId }).catch(() => setError("Press Alt+Shift+K to open Beezy in the side panel."))
+    reset()
+    worker.current?.postMessage({ type: "new-session", projectId, path: folder })
   }
 
   // Stop the agent's current run (the session stays; ask again to continue it).
@@ -348,7 +379,7 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
       <button type="button" onClick={openInPanel} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" title="Open this conversation in the side panel" aria-label="Open in the side panel">
         <PanelRight className="size-4" />
       </button>
-      <button type="button" onClick={newThread} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" title="Start a new conversation" aria-label="New conversation">
+      <button type="button" onClick={newSession} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" title="Start a new session and open it in Beezy" aria-label="New conversation">
         <Plus className="size-4" />
       </button>
     </>
@@ -359,7 +390,7 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
       <span
         data-drag
         onDoubleClick={() => pagePort.postMessage({ type: "drag-reset" })}
-        className="-mr-1 flex h-9 w-4 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground/60 hover:text-foreground active:cursor-grabbing"
+        className="-mr-1 flex h-8 w-4 shrink-0 cursor-grab touch-none items-center justify-center text-muted-foreground/60 hover:text-foreground active:cursor-grabbing"
         title="Drag to move the bar · double-click to put it back"
         aria-label="Move the bar"
       >
@@ -371,38 +402,35 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
           setProjectId(e.target.value)
           if (origin) void chrome.storage.local.set({ [`project:${origin}`]: e.target.value })
           // Another project is another conversation.
-          if (thread?.projectId && thread.projectId !== e.target.value) newThread()
+          if (thread && thread.projectId !== e.target.value) newThread()
         }}
         title={project ? `Questions go to ${project.name} (${folder || "the shared folder"})` : "Project"}
         aria-label="Project"
-        className="h-9 max-w-32 shrink-0 cursor-pointer truncate rounded-full border bg-background px-2.5 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="composer-icon h-8 max-w-32 shrink-0 cursor-pointer truncate rounded-full bg-transparent px-2.5 text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
       >
         {!projects.length && <option value="">{signedOut ? "Signed out" : "…"}</option>}
         {projects.map((p) => (
           <option key={p.id} value={p.id}>{p.name}</option>
         ))}
       </select>
-      <Button
+      <button
         type="button"
-        size="icon"
-        variant={picking ? "default" : "ghost"}
-        className={cn("size-9 shrink-0 rounded-full", picking && "bg-sky-500 text-white hover:bg-sky-600")}
+        className={cn(ICON_BUTTON, picking ? "bg-sky-500 text-white hover:bg-sky-600" : "composer-icon")}
         onClick={() => pagePort.postMessage({ type: "pick", on: !picking })}
         title={picking ? "Stop picking (Esc)" : "Pick elements on the page (Alt+Shift+B)"}
         aria-label="Pick elements"
         aria-pressed={picking}
       >
-        <Crosshair className="size-4" />
-      </Button>
-      {running && thread?.key && (
-        <Button type="button" size="icon" variant="ghost" className="size-9 shrink-0 rounded-full text-destructive hover:text-destructive" onClick={stop} title="Stop the agent" aria-label="Stop the agent">
-          <Square className="size-3.5 fill-current" />
-        </Button>
-      )}
-      {thread?.key && !running && (
-        <Button type="button" size="icon" variant="ghost" className="size-9 shrink-0 rounded-full" onClick={newThread} title="Start a new session (the next question starts it)" aria-label="New session">
-          <Plus className="size-4" />
-        </Button>
+        <Crosshair className={ICON} />
+      </button>
+      {running && thread?.key ? (
+        <button type="button" className={cn(ICON_BUTTON, "text-destructive")} onClick={stop} title="Stop the agent" aria-label="Stop the agent">
+          <Square className="size-4 fill-current" />
+        </button>
+      ) : (
+        <button type="button" className={cn(ICON_BUTTON, "composer-icon")} onClick={newSession} title="New session, opened in Beezy" aria-label="New session">
+          <Plus className={ICON} />
+        </button>
       )}
     </>
   )
@@ -433,6 +461,7 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
         replies={open ? replies : []}
         folder={thread?.path ?? folder}
         leading={leading}
+        composer
         answerActions={answerActions}
         placeholder={picks.length ? "Ask about the picked elements, or ask for a change" : `Ask ${project?.name ?? "Beezy"} about this page…`}
       />

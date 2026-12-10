@@ -17,6 +17,27 @@ async function show(hash) {
   else if (frame.src !== url) frame.src = url
 }
 
+// What the app shows (it posts its route when framed, see useRoute in web/src/App.tsx): the chat
+// bar on other pages talks to the session open here. The port also tells the service worker when
+// the panel closes; it is restarted now and then, so the panel reconnects and says it again.
+const windowId = chrome.windows.getCurrent().then((w) => w.id)
+let shown
+let worker
+const connect = () => {
+  worker = chrome.runtime.connect({ name: "panel" })
+  worker.onDisconnect.addListener(() => setTimeout(connect, 300))
+  if (shown !== undefined) void tell()
+}
+const tell = async () => worker.postMessage({ type: "route", hash: shown, windowId: await windowId })
+connect()
+addEventListener("message", async (event) => {
+  if (event.source !== frame.contentWindow || event.data?.type !== "beezy-route") return
+  const { base } = await loadConfig()
+  if (event.origin !== base) return
+  shown = String(event.data.hash ?? "")
+  void tell()
+})
+
 const { panelHash } = await chrome.storage.session.get("panelHash")
 await chrome.storage.session.remove("panelHash")
 await show(panelHash)

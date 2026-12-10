@@ -212,7 +212,7 @@ function follow(port, thread) {
               port.postMessage({ type: "deleted", by: event.by })
               return
             }
-            if (["state", "message", "partial", "status", "notify"].includes(event.type)) port.postMessage({ type: "event", event })
+            if (["state", "message", "partial", "status", "notify"].includes(event.type)) port.postMessage({ type: "event", key: thread.key, event })
           }
         }
       } catch (error) {
@@ -224,6 +224,97 @@ function follow(port, thread) {
   })()
   return stop
 }
+
+// ---- Following what Beezy shows ----------------------------------------------------------------
+// When Beezy is open (the side panel, or a tab), the bar talks to the session it shows: its
+// questions and answers go there. On Beezy's home page (or any view without a session) the next
+// question starts a new, untitled session and Beezy opens it. Beezy closed: the bar keeps its own
+// conversation, as before.
+
+/** Open side panels (port name "panel", see panel.js) and the app route each shows. */
+const panels = new Map()
+/** The session the extension just opened in Beezy, and where: until that view shows it, what it showed before does not count. */
+let opening
+
+const sessionOf = (hash) => {
+  const params = new URLSearchParams(String(hash ?? "").replace(/^#/, ""))
+  return params.get("s") ? { key: params.get("s"), path: params.get("f") ?? "" } : undefined
+}
+
+/** What Beezy shows: the side panel or Beezy tab used last (a panel counts from its last navigation). */
+async function beezyView() {
+  const { base } = await loadConfig()
+  if (!base) return undefined
+  const panel = [...panels.values()].filter((p) => p.hash !== undefined).sort((a, b) => b.at - a.at)[0]
+  // Tabs of other sites have no url here (no access); Beezy's do.
+  const tabs = (await chrome.tabs.query({}).catch(() => [])).filter((t) => t.url?.startsWith(`${base}/`))
+  const tab = tabs.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0))[0]
+  if (panel && (!tab || panel.at >= (tab.lastAccessed ?? 0))) return { kind: "panel", windowId: panel.windowId, hash: panel.hash }
+  return tab && { kind: "tab", tabId: tab.id, windowId: tab.windowId, hash: new URL(tab.url).hash }
+}
+
+/** Make the bar's conversation the session Beezy shows (none on its home page). Queued, like syncScripts. */
+let following = Promise.resolve()
+function followBeezy() {
+  following = following.then(followBeezyNow, followBeezyNow).catch((error) => console.warn("Beezy: following the open session failed:", error))
+  return following
+}
+async function followBeezyNow() {
+  const view = await beezyView()
+  await chrome.storage.session.set({ beezyOpen: Boolean(view) })
+  if (!view) return
+  const shown = sessionOf(view.hash)
+  const navigated = opening && Date.now() - opening.at < 10_000 && opening.kind === view.kind && (view.kind === "panel" || opening.tabId === view.tabId)
+  if (navigated && shown?.key !== opening.key) return
+  opening = undefined
+  // Only when Beezy shows something else: choosing another project in the bar starts a new
+  // conversation, and that must not snap back to what Beezy still shows.
+  const seen = `${view.kind}:${view.tabId ?? view.windowId}:${shown?.key ?? ""}`
+  if ((await chrome.storage.session.get("beezySeen")).beezySeen === seen) return
+  const thread = await getThread()
+  if (!shown) {
+    if (thread) await clearThread()
+  } else if (thread?.key !== shown.key) {
+    const { session } = await (await api(`/api/sessions/${encodeURIComponent(shown.key)}`)).json()
+    await setThread({ key: shown.key, path: session.path ?? shown.path, projectId: session.projectId, linked: true })
+  }
+  await chrome.storage.session.set({ beezySeen: seen })
+}
+
+/** Show a session in Beezy: in the tab or panel it is open in, else in the side panel (opened by the bar's click). */
+async function showInBeezy(view, key, path) {
+  const hash = `#${new URLSearchParams({ ...(path ? { f: path } : {}), s: key })}`
+  opening = { key, at: Date.now(), kind: view?.kind ?? "panel", tabId: view?.tabId }
+  if (view?.kind === "tab") {
+    const { base } = await loadConfig()
+    await chrome.tabs.update(view.tabId, { url: `${base}/${hash}` })
+    return
+  }
+  await chrome.storage.session.set({ panelHash: hash })
+  chrome.runtime.sendMessage({ type: "panel-navigate", hash }).catch(() => {})
+}
+
+chrome.tabs.onUpdated.addListener(async (_tabId, change) => {
+  if (!change.url) return
+  const { base } = await loadConfig()
+  if (base && change.url.startsWith(`${base}/`)) void followBeezy()
+})
+chrome.tabs.onActivated.addListener(() => void followBeezy())
+chrome.tabs.onRemoved.addListener(() => void followBeezy())
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== "panel") return
+  panels.set(port, { windowId: undefined, hash: undefined, at: Date.now() })
+  port.onMessage.addListener((message) => {
+    if (message.type !== "route") return
+    panels.set(port, { windowId: message.windowId, hash: message.hash, at: Date.now() })
+    void followBeezy()
+  })
+  port.onDisconnect.addListener(() => {
+    panels.delete(port)
+    void followBeezy()
+  })
+})
 
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== "beezy") return
@@ -237,24 +328,44 @@ chrome.runtime.onConnect.addListener((port) => {
     if (message.type === "ping") return
     try {
       if (message.type === "watch") {
+        // A bar coming to the front: catch up with what Beezy shows first.
+        stopFollowing?.()
+        await followBeezy()
         const thread = await getThread()
         if (thread?.key) followThread(thread)
         else stopFollowing?.()
       } else if (message.type === "new-thread") {
         stopFollowing?.()
         await clearThread()
+      } else if (message.type === "new-session") {
+        // +: a new empty session, opened in Beezy (the bar opened the side panel if Beezy was closed).
+        stopFollowing?.()
+        const view = await beezyView()
+        const res = await api("/api/extension/session", { method: "POST", body: JSON.stringify({ path: message.path ?? "", projectId: message.projectId }) })
+        const { key, path } = await res.json()
+        const thread = { key, path, projectId: message.projectId, linked: true }
+        await setThread(thread)
+        await showInBeezy(view, key, path)
+        port.postMessage({ type: "asked", key, path, projectId: message.projectId })
+        followThread(thread)
       } else if (message.type === "ask") {
+        await followBeezy()
+        const view = await beezyView()
         const previous = await getThread()
         // A conversation spans sites, but stays in its project; another project starts another.
-        const same = previous && (previous.projectId ?? null) === (message.projectId ?? null)
+        // The session open in Beezy is always the one asked, whatever its project.
+        const same = previous && (previous.linked || (previous.projectId ?? null) === (message.projectId ?? null))
         const res = await api("/api/extension/ask", {
           method: "POST",
-          body: JSON.stringify({ ...message.payload, key: same ? previous.key : undefined, path: message.path ?? "", projectId: message.projectId }),
+          body: JSON.stringify({ ...message.payload, key: same ? previous.key : undefined, path: message.path ?? "", projectId: message.projectId, untitled: Boolean(view) }),
         })
         const { key, path } = await res.json()
-        const thread = { key, path, projectId: message.projectId }
+        const started = !same || previous.key !== key
+        const thread = { key, path, projectId: started ? message.projectId : previous.projectId, linked: Boolean(view) || (!started && previous.linked) }
         await setThread(thread)
-        port.postMessage({ type: "asked", key, path, projectId: message.projectId })
+        // Beezy is open on its home page (or another session's project was picked): it shows the new session.
+        if (view && started) await showInBeezy(view, key, path)
+        port.postMessage({ type: "asked", key, path, projectId: thread.projectId })
         followThread(thread)
       }
     } catch (error) {

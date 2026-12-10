@@ -1,5 +1,5 @@
 import { useLocale } from "@/lib/i18n"
-import { Crosshair, Loader2, MessageCircle, Send, X } from "lucide-react"
+import { Crosshair, Loader2, MessageCircle, Send, SendHorizontal, X } from "lucide-react"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import { Markdown } from "@/components/markdown"
 import { MessageTime } from "@/components/message-time"
@@ -31,6 +31,7 @@ export function BrowserAsk({
   leading,
   answerActions,
   placeholder,
+  composer = false,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -51,6 +52,8 @@ export function BrowserAsk({
   /** Extra buttons in the answer's header. */
   answerActions?: ReactNode
   placeholder?: string
+  /** Look like the app's own message box (ComposerBox): fully rounded, its colours and icon sizes. The extension uses it. */
+  composer?: boolean
 }) {
   const { t: tr } = useLocale()
   const [text, setText] = useState("")
@@ -118,7 +121,8 @@ export function BrowserAsk({
       {open && quote && <div className="pointer-events-auto flex w-full max-w-lg items-start gap-2 rounded-lg bg-background p-2 text-sm shadow"><blockquote className="line-clamp-3 min-w-0 flex-1 break-words">{quote}</blockquote><Button type="button" size="icon-sm" variant="ghost" onClick={onRemoveQuote} aria-label={tr("ui.remove-selected-text-5bb410")}><X /></Button></div>}
       {open ? (
         <form
-          className="pointer-events-auto w-full max-w-xl rounded-2xl border bg-background p-2 shadow-lg"
+          data-composer-box={composer || undefined}
+          className={cn("pointer-events-auto w-full max-w-xl", composer ? "rounded-[28px] shadow-[0_2px_8px_rgba(0,0,0,0.12)] dark:shadow-[0_2px_8px_rgba(0,0,0,0.4)]" : "rounded-2xl border bg-background p-2 shadow-lg")}
           onSubmit={(e) => {
             e.preventDefault()
             void send()
@@ -128,7 +132,7 @@ export function BrowserAsk({
           }}
         >
           {picks.length > 0 && (
-            <div className="mb-1.5 flex flex-wrap gap-1">
+            <div className={cn("flex flex-wrap gap-1", composer ? "px-3 pt-2.5" : "mb-1.5")}>
               {picks.map((ref) => (
                 <span key={ref.id} className="flex max-w-full items-center gap-1 rounded-full bg-sky-500/10 py-0.5 pr-1 pl-2 text-xs text-sky-700 dark:text-sky-300">
                   <Crosshair className="size-3 shrink-0" />
@@ -140,7 +144,7 @@ export function BrowserAsk({
               ))}
             </div>
           )}
-          <div className="flex items-end gap-1.5">
+          <div className={cn("flex items-end", composer ? "gap-1 p-1.5" : "gap-1.5")}>
             {leading}
             <textarea
               ref={input}
@@ -154,11 +158,11 @@ export function BrowserAsk({
               }}
               rows={1}
               placeholder={placeholder ?? (picks.length ? "Ask about the picked elements" : latest ? "Ask a follow-up…" : "Ask about this page (pick elements with ⌖)")}
-              className="max-h-32 min-h-9 flex-1 resize-none bg-transparent px-2 py-2 text-sm outline-none [field-sizing:content]"
+              className={cn("flex-1 resize-none bg-transparent text-sm outline-none [field-sizing:content]", composer ? "max-h-48 min-h-8 min-w-0 px-1 py-1 leading-6" : "max-h-32 min-h-9 px-2 py-2")}
               aria-label={tr("ui.ask-about-this-page-fd49bd")}
             />
-            <Button type="submit" size="icon" className="size-9 shrink-0 rounded-full" disabled={Boolean(disabled) || sending || (!text.trim() && !picks.length && !quote)} title={disabled ?? "Send"} aria-label={tr("ui.send-9bc257")}>
-              {sending ? <Loader2 className="animate-spin" /> : <Send />}
+            <Button type="submit" size="icon" className={cn("shrink-0 rounded-full", composer ? "composer-send size-8 disabled:opacity-35" : "size-9")} disabled={Boolean(disabled) || sending || (!text.trim() && !picks.length && !quote)} title={disabled ?? "Send"} aria-label={tr("ui.send-9bc257")}>
+              {composer ? sending ? <Loader2 className="size-[18px] animate-spin" /> : <SendHorizontal className="size-[18px]" /> : sending ? <Loader2 className="animate-spin" /> : <Send />}
             </Button>
           </div>
         </form>

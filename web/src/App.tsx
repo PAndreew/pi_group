@@ -91,6 +91,12 @@ function useRoute() {
       window.removeEventListener("hashchange", onPop)
     }
   }, [])
+  // In the browser extension's side panel: tell the extension what is open, so its chat bar on
+  // other pages talks to the session shown here (extension/panel.js). Only Beezy itself and the
+  // extension may frame the app (frame-ancestors), so the hash goes nowhere else.
+  useEffect(() => {
+    if (window.parent !== window) window.parent.postMessage({ type: "beezy-route", hash: window.location.hash }, "*")
+  }, [route])
   const update = useCallback((change: Partial<Route>) => {
     setRoute((current) => {
       const next = { ...current, ...change }

@@ -21,8 +21,26 @@ const asks = []
 const streams = new Map()
 const streamQueries = []
 const aborts = []
+/** Empty sessions made by the bar's + (POST /api/extension/session). */
+const made = []
 /** Questions per session key. */
 const sessions = new Map()
+/** A session's conversation as the event stream tells it: everything so far, then the answer to the last question. */
+function play(key, send) {
+  const mine = sessions.get(key) ?? []
+  if (!mine.length) return send({ type: "state", state: { messages: [], partial: null, running: false } })
+  const user = (a, i) => ({ role: "user", timestamp: 10 * i + 1, content: [{ type: "text", text: `${a.text}\n\n<browser-extension>\nnote\n</browser-extension>` }] })
+  const answer = (i) => ({ role: "assistant", timestamp: 10 * i + 2, content: [{ type: "text", text: 'It is red because of **`.danger`** in `src/app.css`.\n\n```page-notes\n[{"selector": "#title", "note": "This heading uses the same colour."}]\n```' }] })
+  const done = mine.slice(0, -1).flatMap((a, i) => [user(a, i), answer(i)])
+  send({ type: "state", state: { messages: [...done, user(mine.at(-1), mine.length - 1)], partial: { role: "assistant", content: [{ type: "toolCall", name: "read" }] }, running: true } })
+  // A long run: it only ends when stopped.
+  if (/slow/.test(mine.at(-1)?.text ?? "")) return
+  setTimeout(() => {
+    send({ type: "message", message: answer(mine.length - 1) })
+    send({ type: "partial", partial: null })
+    send({ type: "status", status: { running: false, runningTools: [] } })
+  }, 400)
+}
 const listen = (server) => new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)))
 const beezy = http.createServer((req, res) => {
   res.setHeader("X-Frame-Options", "SAMEORIGIN")
@@ -33,7 +51,10 @@ const beezy = http.createServer((req, res) => {
     res.setHeader("Set-Cookie", "pg_session=secret; Path=/; HttpOnly; SameSite=Lax")
     return res.end("ok")
   }
-  if (url.pathname === "/") return res.end(`<!doctype html><title>Beezy</title><p id="who">${signedIn ? "signed in" : "signed out"}</p>`)
+  if (url.pathname === "/") return res.end(`<!doctype html><title>Beezy</title><p id="who">${signedIn ? "signed in" : "signed out"}</p><script>
+    // Like the app (useRoute): in the side panel, say what is open.
+    const tell = () => parent !== window && parent.postMessage({ type: "beezy-route", hash: location.hash }, "*")
+    tell(); addEventListener("hashchange", tell)</script>`)
   if (!signedIn) return void res.writeHead(401).end(JSON.stringify({ error: "Not logged in" }))
   if (url.pathname === "/api/auth/me") return res.end(JSON.stringify({ user: { username: "ada" }, tenantId: "work" }))
   if (url.pathname === "/api/projects") {
@@ -52,9 +73,25 @@ const beezy = http.createServer((req, res) => {
       const key = ask.key ?? `pi:${sessions.size + 1}`
       sessions.set(key, [...(sessions.get(key) ?? []), ask])
       res.end(JSON.stringify({ key, path: ask.path }))
+      // Like Beezy, the new question reaches whoever already follows the session.
+      for (const send of streams.get(key) ?? []) play(key, send)
     })
     return
   }
+  if (url.pathname === "/api/extension/session" && req.method === "POST") {
+    let body = ""
+    req.on("data", (c) => (body += c))
+    req.on("end", () => {
+      const { path, projectId } = JSON.parse(body)
+      const key = `pi:${sessions.size + 1}`
+      sessions.set(key, [])
+      made.push({ key, path, projectId })
+      res.end(JSON.stringify({ key, path }))
+    })
+    return
+  }
+  const summary = /^\/api\/sessions\/pi%3A(\d+)$/.exec(url.pathname)
+  if (summary) return res.end(JSON.stringify({ session: { key: `pi:${summary[1]}`, path: "shop", projectId: "shop" } }))
   const abort = /^\/api\/sessions\/pi%3A(\d+)\/abort$/.exec(url.pathname)
   if (abort && req.method === "POST") {
     aborts.push(`pi:${abort[1]}`)
@@ -69,18 +106,7 @@ const beezy = http.createServer((req, res) => {
     streamQueries.push(url.search)
     streams.set(key, [...(streams.get(key) ?? []), send])
     req.on("close", () => streams.set(key, (streams.get(key) ?? []).filter((s) => s !== send)))
-    const mine = sessions.get(key) ?? []
-    const user = (a, i) => ({ role: "user", timestamp: 10 * i + 1, content: [{ type: "text", text: `${a.text}\n\n<browser-extension>\nnote\n</browser-extension>` }] })
-    const answer = (i) => ({ role: "assistant", timestamp: 10 * i + 2, content: [{ type: "text", text: 'It is red because of **`.danger`** in `src/app.css`.\n\n```page-notes\n[{"selector": "#title", "note": "This heading uses the same colour."}]\n```' }] })
-    const done = mine.slice(0, -1).flatMap((a, i) => [user(a, i), answer(i)])
-    send({ type: "state", state: { messages: [...done, user(mine.at(-1), mine.length - 1)], partial: { role: "assistant", content: [{ type: "toolCall", name: "read" }] }, running: true } })
-    // A long run: it only ends when stopped.
-    if (/slow/.test(mine.at(-1)?.text ?? "")) return
-    setTimeout(() => {
-      send({ type: "message", message: answer(mine.length - 1) })
-      send({ type: "partial", partial: null })
-      send({ type: "status", status: { running: false, runningTools: [] } })
-    }, 400)
+    play(key, send)
     return
   }
   res.writeHead(404).end("{}")
@@ -224,12 +250,14 @@ try {
   await tabB.waitForTimeout(600)
   await shot(tabB, "5-other-site")
 
-  // + starts a new conversation, for every tab.
+  // + starts a new, empty session (opened in Beezy's side panel, Beezy being closed), for every tab.
   await barB.click('[aria-label="New conversation"]')
+  await waitFor(() => made.length === 1, "the new empty session")
+  assert.equal(made[0].projectId, "shop")
   await barB.fill("textarea", "Fresh start")
   await barB.press("textarea", "Enter")
   await waitFor(() => asks.length === 3, "the new conversation's question")
-  assert.equal(asks[2].key, undefined, "a new session")
+  assert.equal(asks[2].key, made[0].key, "asked in the new session")
   await page.bringToFront()
   await waitFor(async () => (await bar.$("text=Fresh start")) && !(await bar.$("text=Why is this red?")), "the first tab to follow the new conversation")
   await tabB.bringToFront()
@@ -317,8 +345,8 @@ try {
 
     // Deleted in Beezy: the bar starts over, and the next question starts a new session.
     for (const send of streams.get(running) ?? []) send({ type: "deleted", by: "ada" })
-    await waitFor(async () => !(await otherBar.$('[aria-label="New session"]')), "the bar to start over after the deletion")
-    assert.equal(await worker.evaluate(() => chrome.storage.session.get("thread").then((v) => v.thread ?? null)), null, "no conversation after the deletion")
+    await waitFor(async () => (await worker.evaluate(() => chrome.storage.session.get("thread").then((v) => v.thread ?? null))) === null, "no conversation after the deletion")
+    await waitFor(async () => !(await otherBar.$("text=Do something slow")), "the bar to start over after the deletion")
     await otherBar.fill("textarea", "After the deletion")
     await otherBar.press("textarea", "Enter")
     await waitFor(() => asks.at(-1)?.text === "After the deletion", "the next question")
@@ -326,11 +354,55 @@ try {
     await waitFor(() => otherBar.$('[aria-label="New session"]'), "the new session button again")
 
     // New session straight from the bar, without opening an answer.
+    const madeBefore = made.length
     await otherBar.click('[aria-label="New session"]')
+    await waitFor(() => made.length === madeBefore + 1, "New session to make one")
     await otherBar.fill("textarea", "Fresh start")
     await otherBar.press("textarea", "Enter")
     await waitFor(() => asks.at(-1)?.text === "Fresh start", "the question after New session")
-    assert.equal(asks.at(-1).key, undefined, "New session starts a new one")
+    assert.equal(asks.at(-1).key, made.at(-1).key, "New session starts a new one")
+  }
+
+  // Beezy open in a tab: the bar talks to the session it shows; on its home page the next question
+  // starts a new, untitled session that Beezy then opens; + opens its new session there too.
+  {
+    const otherBar = other.frames().find((f) => f.url().includes("/overlay/extension-overlay.html"))
+    const thread = () => worker.evaluate(() => chrome.storage.session.get("thread").then((v) => v.thread ?? null))
+    const app = await context.newPage()
+    await app.goto(`${base}/#f=shop&s=pi%3A1`)
+    await other.bringToFront()
+    await waitFor(async () => (await thread())?.key === "pi:1", "the bar to follow the session open in Beezy")
+    await waitFor(() => otherBar.$("text=And on this site?"), "the open session's conversation in the bar")
+    await otherBar.fill("textarea", "Into the open session")
+    await otherBar.press("textarea", "Enter")
+    await waitFor(() => asks.at(-1)?.text === "Into the open session", "the question to the open session")
+    assert.equal(asks.at(-1).key, "pi:1", "asked in the session Beezy shows")
+
+    await app.goto(`${base}/`)
+    await other.bringToFront()
+    await waitFor(async () => (await thread()) === null, "Beezy's home page to leave the bar without a session")
+    await otherBar.fill("textarea", "From Beezy's home")
+    await otherBar.press("textarea", "Enter")
+    await waitFor(() => asks.at(-1)?.text === "From Beezy's home", "the question from Beezy's home")
+    assert.equal(asks.at(-1).key, undefined, "a new session")
+    assert.equal(asks.at(-1).untitled, true, "untitled, like one started in Beezy")
+    const started = (await waitFor(async () => (await thread())?.key, "the new session"), await thread()).key
+    await waitFor(() => new URLSearchParams(new URL(app.url()).hash.slice(1)).get("s") === started, "Beezy to open the new session")
+
+    const madeBefore = made.length
+    await otherBar.click('[aria-label="New session"]')
+    await waitFor(() => made.length === madeBefore + 1, "+ to make a session")
+    await waitFor(() => new URLSearchParams(new URL(app.url()).hash.slice(1)).get("s") === made.at(-1).key, "Beezy to open the session made by +")
+    assert.equal(context.pages().includes(app), true, "in the same tab, no new one")
+    await app.close()
+
+    // Beezy in the side panel (here a panel page in a tab): it counts too, and comes first.
+    await worker.evaluate(() => chrome.storage.session.set({ panelHash: "#f=shop&s=pi%3A1" }))
+    const side = await context.newPage()
+    await side.goto(`chrome-extension://${EXTENSION_ID}/panel.html`)
+    await other.bringToFront()
+    await waitFor(async () => (await thread())?.key === "pi:1", "the bar to follow the session in the side panel")
+    await side.close()
   }
 
   // A bar from an older version, cut off by an extension reload, that keeps putting itself back on

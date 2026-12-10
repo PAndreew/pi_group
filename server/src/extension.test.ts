@@ -89,6 +89,18 @@ test("asking starts a session in the site's folder, then continues it; read-only
 		assert.equal((await (await ask(otherCookie, { key: "fake:1", text: "Mine?", page })).json()).key, "fake:2");
 		store.upsertSession({ ...store.session("fake:1")!, visibility: "shared", shares: [{ userId: other.id, access: "read" }] });
 		assert.equal((await ask(otherCookie, { key: "fake:1", text: "Mine?", page })).status, 403);
+
+		// Beezy shows its home page: the new session is untitled, like one started in Beezy.
+		await ask(cookie, { text: "New one", path: "shop", page, untitled: true });
+		assert.equal(created.at(-1)!.name, undefined);
+		// The bar's +: an empty, untitled session, nothing prompted.
+		const before = prompts.length;
+		const empty = await fetch(`${url}/extension/session`, { method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json", "X-Pi-Group": "1" }, body: JSON.stringify({ path: "shop" }) });
+		assert.equal(empty.status, 200);
+		const made = await empty.json();
+		assert.equal(made.path, "shop");
+		assert.deepEqual(created.at(-1), { harness: "fake", cwd: path.join(dir, "shop"), projectId: undefined });
+		assert.equal(prompts.length, before);
 	} finally {
 		server.close();
 	}

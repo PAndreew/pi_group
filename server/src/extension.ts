@@ -41,6 +41,8 @@ export const askSchema = z.object({
 	path: z.string().max(1000).default(""),
 	/** Project for a new session (the chat bar's project picker). */
 	projectId: z.string().max(200).optional(),
+	/** A new session is left untitled (named like any session started in Beezy) instead of "🧭 <page title>": the bar follows the session open in Beezy. */
+	untitled: z.boolean().default(false),
 	text: z.string().trim().min(1).max(20_000),
 	page: z.object({ url: short(4000), title: short(500).default("") }),
 	selection: short(10_000).optional(),
@@ -90,12 +92,20 @@ export function mountExtension(router: Router, deps: Pick<ChatDeps, "createSessi
 			const cwd = resolveSafe(input.path);
 			let host = "";
 			try { host = new URL(input.page.url).host; } catch {}
-			const name = `🧭 ${oneLine(input.page.title) || host || "Web page"}`.slice(0, 120);
+			const name = input.untitled ? undefined : `🧭 ${oneLine(input.page.title) || host || "Web page"}`.slice(0, 120);
 			meta = await deps.createSession(user, { harness: await deps.harnessFor(user), cwd, name, projectId: checkProject(input.projectId, user) });
 		}
 		const images = input.refs.flatMap((ref) => (ref.image ? [{ data: ref.image, mimeType: "image/png" }] : []));
 		await deps.promptSession(meta, user, { text: extensionPrompt(input), images: images.length ? images : undefined });
 		const session = deps.sessionSummary(store.session(meta.key)!, user);
 		res.json({ key: meta.key, path: toRel(meta.cwd), session });
+	});
+
+	/** The bar's +: a new, empty and untitled session, which the extension then opens in Beezy. */
+	router.post("/extension/session", requireAuth, async (req, res) => {
+		const input = z.object({ path: z.string().max(1000).default(""), projectId: z.string().max(200).optional() }).parse(req.body);
+		const user = req.user!;
+		const meta = await deps.createSession(user, { harness: await deps.harnessFor(user), cwd: resolveSafe(input.path), projectId: checkProject(input.projectId, user) });
+		res.json({ key: meta.key, path: toRel(meta.cwd), session: deps.sessionSummary(store.session(meta.key)!, user) });
 	});
 }
