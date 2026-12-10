@@ -75,6 +75,7 @@ export function MentionComposer({
   hash = "folder",
   folder = "",
   folderSelection,
+  folderReferences,
   sessionKey,
   controls,
   children,
@@ -98,6 +99,7 @@ export function MentionComposer({
   hash?: "folder" | "paths" | "off" | "session"
   folder?: string
   folderSelection?: { value: string | undefined; onChange: (folder: string | undefined) => void }
+  folderReferences?: { paths: string[]; onRemove: (path: string) => void }
   sessionKey?: string
   controls?: React.ReactNode
   children?: React.ReactNode
@@ -118,7 +120,8 @@ export function MentionComposer({
   const value = machines.length && prefix ? prompt.slice(prefix[0].length) : prompt
   const withReferences = (body: string, refs: string[]) => refs.length ? `${refs.map((name) => `#${name}`).join(" ")}\n${body}` : body
   const onChange = (next: string) => onPromptChange(withReferences(next, machines))
-  const showHints = !prompt && !selectedFolder
+  const hasReferences = Boolean(selectedFolder || folderReferences?.paths.length || machines.length)
+  const showHints = !prompt && !hasReferences
   const hintCount = hash === "off" || (hash === "folder" && !folderSelection) ? 2 : PLACEHOLDER_HINTS.length
   const [hint, setHint] = useState(0)
   useEffect(() => {
@@ -132,18 +135,27 @@ export function MentionComposer({
   const input = useRef<HTMLTextAreaElement>(null)
   const submitting = useRef(false)
   const guard = useDraftSecretGuard(value, onChange)
-  // Indent only the first line so later lines flow under the folder reference.
-  const folderReference = useRef<HTMLDivElement>(null)
-  const [indent, setIndent] = useState(0)
+  const referenceRow = useRef<HTMLDivElement>(null)
+  const [referenceIndent, setReferenceIndent] = useState(0)
+  const [scrolled, setScrolled] = useState(false)
+  // Share the first line when the references leave room to type. Otherwise the references
+  // wrap in their own row, without narrowing the textarea or covering scrolled draft text.
   useLayoutEffect(() => {
-    const el = folderReference.current
-    if (!el) return setIndent(0)
-    const measure = () => setIndent(el.offsetWidth + 6)
+    const row = referenceRow.current
+    const editor = row?.parentElement
+    if (!row || !editor) return
+    const measure = () => {
+      const indent = Math.ceil(row.getBoundingClientRect().width) + 8
+      setReferenceIndent(editor.clientWidth - indent >= 64 ? indent : 0)
+      setScrolled((input.current?.scrollTop ?? 0) > 0)
+    }
     measure()
     const observer = new ResizeObserver(measure)
-    observer.observe(el)
+    observer.observe(row)
+    observer.observe(editor)
     return () => observer.disconnect()
-  }, [selectedFolder])
+  }, [hasReferences])
+  const indent = hasReferences && !scrolled ? referenceIndent : 0
   const dictation = useSilentDictation((text) => {
     onChange(text)
     requestAnimationFrame(() => input.current?.focus())
@@ -345,33 +357,34 @@ export function MentionComposer({
       {children}
     </>
   )
+  const removeReference = (remove: () => void) => {
+    remove()
+    setToken(undefined)
+    input.current?.focus()
+  }
   const editor = (
     <div className="min-w-0 flex-1 px-1 text-base md:text-sm">
-      {machines.length > 0 && (
-        <div className="flex flex-wrap gap-x-3 pt-1">
-          {machines.map((name) => <ComposerReference key={name} kind="machine" name={name} onRemove={() => {
+      <div>
+      {hasReferences && (
+        <div ref={referenceRow} className="relative z-10 flex w-fit max-w-full flex-wrap gap-x-3 pt-2 lg:pt-1">
+          {selectedFolder && <ComposerReference kind="folder" name={selectedFolder} onRemove={() => removeReference(() => folderSelection?.onChange(undefined))} />}
+          {folderReferences?.paths.map((path) => <ComposerReference key={path} kind="folder" name={path} onRemove={() => removeReference(() => folderReferences.onRemove(path))} />)}
+          {machines.map((name) => <ComposerReference key={name} kind="machine" name={name} onRemove={() => removeReference(() => {
             onPromptChange(withReferences(value, machines.filter((machine) => machine !== name)))
-            setToken(undefined)
-            input.current?.focus()
-          }} />)}
-        </div>
-      )}
-      <div className="relative">
-      {selectedFolder && (
-        <div ref={folderReference} className="absolute top-2 left-0 z-10 flex max-w-[50%] lg:top-1">
-          <ComposerReference kind="folder" name={selectedFolder} onRemove={() => { folderSelection?.onChange(undefined); setToken(undefined); input.current?.focus() }} />
+          })} />)}
         </div>
       )}
       <Textarea
         ref={input}
         value={value}
         aria-label={tr("composer.placeholder")}
-        placeholder={selectedFolder || machines.length ? "" : tr(PLACEHOLDER_HINTS[showHints ? hint % hintCount : 0])}
+        placeholder={hasReferences ? "" : tr(PLACEHOLDER_HINTS[showHints ? hint % hintCount : 0])}
         rows={1}
         spellCheck={false}
         autoComplete="off"
         style={indent ? { textIndent: indent } : undefined}
-        className="max-h-48 min-h-10 w-full min-w-0 resize-none border-0 px-0 py-2 leading-6 shadow-none focus-visible:ring-0 lg:min-h-8 lg:py-1"
+        className={cn("max-h-48 min-h-10 w-full min-w-0 resize-none border-0 px-0 py-2 leading-6 shadow-none focus-visible:ring-0 lg:min-h-8 lg:py-1", indent > 0 && "-mt-8 lg:-mt-7")}
+        onScroll={(e) => { if (hasReferences) setScrolled(e.currentTarget.scrollTop > 0) }}
         onChange={(e) => sync(e.target.value, e.target.selectionStart)}
         onSelect={(e) => setToken(tokenAt(e.currentTarget.value, e.currentTarget.selectionStart))}
         onBlur={() => setToken(undefined)}

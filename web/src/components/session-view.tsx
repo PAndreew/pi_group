@@ -25,7 +25,6 @@ import { ComposerControls } from "@/components/composer-controls"
 import { AttachmentPreview } from "@/components/attachment-preview"
 import { MessageHeader } from "@/components/message-header"
 import { ComposerTools } from "@/components/composer-tools"
-import { ComposerReference } from "@/components/composer-reference"
 import { PathDropup } from "@/components/path-dropup"
 import { InteractionCards, useInteractions } from "@/components/interaction-cards"
 import { WatchPills } from "@/components/watch-pills"
@@ -781,25 +780,21 @@ export function SessionView({ sessionKey, initialBrowserShown = false, header, o
                     onSubmit={send}
                     editing={Boolean(editing)}
                     attachmentsReady={!editing && (files.length > 0 || refs.length > 0 || paths.length > 0)}
+                    folderReferences={editing ? undefined : { paths: paths.filter((path) => path.endsWith("/")), onRemove: (path) => setPaths((list) => list.filter((p) => p !== path)) }}
                     busy={sending}
                     onStop={running ? () => act(() => api.abort(sessionKey)) : undefined}
                   >
                   <SkillDropup value={text} sessionKey={sessionKey} onChange={setText} />
                   <PathDropup value={text} folder={summary?.path ?? ""} onPick={(path, rest) => { setPaths((list) => list.includes(path) ? list : [...list, path]); setText(rest) }} />
-                  {paths.length > 0 && !editing && (
+                  {paths.some((path) => !path.endsWith("/")) && !editing && (
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-2 text-base md:text-sm">
-                      {paths.map((path) => {
-                        const remove = () => setPaths((list) => list.filter((p) => p !== path))
-                        return path.endsWith("/") ? (
-                          <ComposerReference key={path} kind="folder" name={path} onRemove={remove} />
-                        ) : (
-                          <button key={path} type="button" aria-label={`Remove ${path}`} title={`Remove /${path}`} className="inline-flex max-w-full items-center gap-2 rounded-full border bg-background px-3 py-1 text-sm hover:bg-accent" onMouseDown={(e) => e.preventDefault()} onClick={remove}>
-                            <FileIcon className="size-3.5 shrink-0" />
-                            <span className="truncate">{path}</span>
-                            <Trash2 className="size-3.5 shrink-0 text-muted-foreground" />
-                          </button>
-                        )
-                      })}
+                      {paths.filter((path) => !path.endsWith("/")).map((path) => (
+                        <button key={path} type="button" aria-label={`Remove ${path}`} title={`Remove /${path}`} className="inline-flex max-w-full items-center gap-2 rounded-full border bg-background px-3 py-1 text-sm hover:bg-accent" onMouseDown={(e) => e.preventDefault()} onClick={() => setPaths((list) => list.filter((p) => p !== path))}>
+                          <FileIcon className="size-3.5 shrink-0" />
+                          <span className="truncate">{path}</span>
+                          <Trash2 className="size-3.5 shrink-0 text-muted-foreground" />
+                        </button>
+                      ))}
                     </div>
                   )}
                   </MentionComposer>
