@@ -573,6 +573,24 @@ export interface GitStatus {
   behind: number
   fetchedAt?: number
   fetchFailed?: boolean
+  /** The changed files, relative to the shared root (at most 300; `files` counts them all). */
+  changes?: GitChange[]
+}
+
+/** How a file changed: modified, added, deleted, renamed, copied, type changed, untracked, conflicted. */
+export type ChangeKind = "M" | "A" | "D" | "R" | "C" | "T" | "?" | "U"
+export interface GitChange {
+  path: string
+  status: ChangeKind
+  /** Renames and copies: where it came from. */
+  from?: string
+}
+
+/** A file's uncommitted changes as a unified diff (null outside a repository or when unchanged). */
+export interface FileDiff {
+  diff: string
+  status: ChangeKind
+  truncated?: boolean
 }
 
 /** A session's shared browser, as the server reports it. */
@@ -641,6 +659,7 @@ export const api = {
     for (const f of files) form.append("files", f, f.name)
     return request<{ files: { name: string; path: string; size: number; mime: string }[] }>("POST", `/api/fs/upload?${q({ path: dir })}`, form)
   },
+  fileDiff: (path: string) => request<FileDiff | null>("GET", `/api/fs/diff?${q({ path })}`),
   rawUrl: (path: string) => tenantUrl(`/api/fs/raw?${q({ path })}`),
   downloadUrl: (path: string) => tenantUrl(`/api/fs/download?${q({ path })}`),
 

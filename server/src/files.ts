@@ -5,6 +5,7 @@ import express, { type Router } from "express";
 import multer from "multer";
 import { z } from "zod";
 import { requireAuth } from "./auth.js";
+import { fileDiff } from "./git-status.js";
 import { config } from "./config.js";
 import { platform } from "./ports/index.js";
 
@@ -101,6 +102,12 @@ export function fileRoutes(): Router {
 			headers: { "Content-Type": mime.startsWith("text/") || mime === "application/json" ? `${mime}; charset=utf-8` : mime },
 			dotfiles: "allow",
 		});
+	});
+
+	/** A file's uncommitted changes as a unified diff (git-status.ts); null outside a repository or when unchanged. */
+	router.get("/fs/diff", async (req, res) => {
+		res.setHeader("Cache-Control", "no-store");
+		res.json(await fileDiff(localFile(req.query.path)));
 	});
 
 	router.get("/fs/download", async (req, res) => {

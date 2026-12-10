@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState } from "react"
+import { FileIcon } from "@react-symbols/icons/utils"
+import { useContext, useEffect, useRef, useState } from "react"
 import { ArrowDown, ArrowUp, Check, CircleDot, GitBranch } from "lucide-react"
-import { api, type GitStatus } from "@/lib/api"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { api, type ChangeKind, type GitChange, type GitStatus } from "@/lib/api"
+import { NavContext } from "@/lib/nav"
 import { cn } from "@/lib/utils"
 
 /**
@@ -39,6 +42,54 @@ function useGitStatus(sessionKey: string, running: boolean, activity: number) {
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`
 
+const CHANGE: Record<ChangeKind, { label: string; className: string }> = {
+  M: { label: "Modified", className: "text-amber-600 dark:text-amber-400" },
+  A: { label: "Added", className: "text-green-600 dark:text-green-500" },
+  "?": { label: "Untracked", className: "text-green-600 dark:text-green-500" },
+  D: { label: "Deleted", className: "text-red-600 dark:text-red-400" },
+  R: { label: "Renamed", className: "text-sky-600 dark:text-sky-400" },
+  C: { label: "Copied", className: "text-sky-600 dark:text-sky-400" },
+  T: { label: "Type changed", className: "text-amber-600 dark:text-amber-400" },
+  U: { label: "Conflict", className: "text-red-600 dark:text-red-400" },
+}
+
+/** The changed files under the branch name, in the avatar menu's style; each opens on its changes. */
+function ChangedFiles({ branch, files, changes, tip }: { branch: string; files: number; changes: GitChange[]; tip: string }) {
+  const nav = useContext(NavContext)
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="min-w-0 truncate rounded-sm underline decoration-dotted underline-offset-2 hover:text-foreground hover:decoration-solid focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none" title={tip} aria-label={`${branch}: ${plural(files, "changed file")}`}>
+          {branch}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-[min(22rem,calc(100vw-1rem))] rounded-xl [&_[role=menuitem]]:gap-3 [&_[role=menuitem]]:rounded-md">
+        <DropdownMenuLabel className="text-xs text-muted-foreground">
+          {plural(files, "changed file")} on {branch}
+        </DropdownMenuLabel>
+        <div className="max-h-[min(60vh,24rem)] overflow-y-auto">
+          {changes.map((change) => {
+            const name = change.path.split("/").pop() ?? change.path
+            const folder = change.path.slice(0, change.path.length - name.length).replace(/\/$/, "")
+            const kind = CHANGE[change.status]
+            return (
+              <DropdownMenuItem key={change.path} onSelect={() => nav?.openFile(change.path, { diff: true })} title={`${kind.label}: /${change.path}${change.from ? ` (from /${change.from})` : ""}`}>
+                <FileIcon fileName={name} autoAssign width={16} height={16} className="shrink-0 file-icon" aria-hidden="true" />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className={cn("truncate", change.status === "D" && "line-through opacity-70")}>{name}</span>
+                  {folder && <span className="truncate text-xs text-muted-foreground">{folder}</span>}
+                </span>
+                <span className={cn("shrink-0 font-mono text-xs font-semibold", kind.className)} aria-label={kind.label}>{change.status === "?" ? "U" : change.status === "U" ? "!" : change.status}</span>
+              </DropdownMenuItem>
+            )
+          })}
+          {files > changes.length && <p className="px-2 py-1.5 text-xs text-muted-foreground">{plural(files - changes.length, "more file")} not listed</p>}
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
 /** Git icon · changed files · clean/dirty/behind · branch, for the line under the session title. */
 export function GitStatusIndicator({ sessionKey, running, activity }: { sessionKey: string; running: boolean; activity: number }) {
   const git = useGitStatus(sessionKey, running, activity)
@@ -75,7 +126,7 @@ export function GitStatusIndicator({ sessionKey, running, activity }: { sessionK
           <span className="tabular-nums">{git.ahead}</span>
         </span>
       )}
-      <span className="min-w-0 truncate">{git.branch}</span>
+      {dirty && git.changes?.length ? <ChangedFiles branch={git.branch} files={git.files} changes={git.changes} tip={tip} /> : <span className="min-w-0 truncate">{git.branch}</span>}
     </span>
   )
 }

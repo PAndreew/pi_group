@@ -125,7 +125,7 @@ async function handle(url: URL, method: string, body: Record<string, any>): Prom
     if (action === 'mcp') return json({ servers: [], live: true })
     if (action === 'browser') return json(browserStatus())
     if (action === 'watches') return json({ watches })
-    if (action === 'git') return json({ git: { branch: 'feature/voting', detached: false, files: 3, upstream: 'origin/feature/voting', ahead: 2, behind: 1, fetchedAt: now } })
+    if (action === 'git') return json({ git: { branch: 'feature/voting', detached: false, files: 3, upstream: 'origin/feature/voting', ahead: 2, behind: 1, fetchedAt: now, changes: [{ path: `${folder}/planner.ts`, status: 'M' }, { path: `${folder}/README.md`, status: 'M' }, { path: `${folder}/package.json`, status: 'A' }] } })
     if (action === 'interactions') return json({ interactions: [] })
     if (!action && method === 'GET') return json({ session })
     if (!action && method === 'DELETE') { sessions.delete(id); states.delete(id); emit(id, { type: 'deleted', by: alice.username }); return json({ ok: true }) }
@@ -181,6 +181,14 @@ async function handle(url: URL, method: string, body: Record<string, any>): Prom
     if (id === 'list') return json({ path, entries: path === folder ? entries : !path ? [root] : [] })
     if (id === 'stat' && files.has(filename)) return json({ ...entries.find(e => e.name === filename), mime: 'text/plain' })
     if ((id === 'raw' || id === 'download') && files.has(filename)) return new Response(files.get(filename), { headers: { 'Content-Type': 'text/plain; charset=utf-8' } })
+    if (id === 'diff') {
+      const content = files.get(filename)
+      if (!content) return json(null)
+      const lines = content.replace(/\n$/, '').split('\n')
+      if (filename === 'package.json') return json({ status: 'A', diff: ['--- /dev/null', `+++ b/${filename}`, `@@ -0,0 +1,${lines.length} @@`, ...lines.map(l => `+${l}`)].join('\n') })
+      const before = filename === 'planner.ts' ? 'export const activities = ["Farmers market", "Lake trail"];' : '# Weekend planner (draft)'
+      return json({ status: 'M', diff: [`diff --git a/${filename} b/${filename}`, `--- a/${filename}`, `+++ b/${filename}`, `@@ -1,1 +1,${lines.length} @@`, `-${before}`, ...lines.map(l => `+${l}`)].join('\n') })
+    }
     if (id === 'missing') return json({ missing: (body.paths || []).filter((p: string) => !entries.some(e => e.path === p)) })
     if (id === 'text' && method === 'PUT' && entries.some(e => e.path === body.path)) { files.set(body.path.slice(folder.length + 1), body.content); return json({ path: body.path, size: body.content.length, mtime: Date.now() }) }
   }

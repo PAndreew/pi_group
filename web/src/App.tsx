@@ -58,6 +58,8 @@ interface Route {
   chat?: string
   session?: string
   file?: string
+  /** Open the file on its uncommitted changes. */
+  diff?: boolean
   /** An applet's slug; /apps/<slug> links land here too. */
   app?: string
 }
@@ -66,7 +68,7 @@ function readRoute(): Route {
   const slug = /^\/apps\/([a-z0-9-]+)\/?$/.exec(window.location.pathname)?.[1]
   if (slug) window.history.replaceState(null, "", `/#app=${slug}`)
   const params = new URLSearchParams(window.location.hash.slice(1))
-  return { folder: params.get("f") ?? "", chat: params.get("c") ?? undefined, session: params.get("s") ?? undefined, file: params.get("file") ?? undefined, app: params.get("app") ?? undefined }
+  return { folder: params.get("f") ?? "", chat: params.get("c") ?? undefined, session: params.get("s") ?? undefined, file: params.get("file") ?? undefined, diff: params.get("diff") === "1" || undefined, app: params.get("app") ?? undefined }
 }
 
 function writeRoute(route: Route) {
@@ -75,6 +77,7 @@ function writeRoute(route: Route) {
   if (route.chat) params.set("c", route.chat)
   if (route.session) params.set("s", route.session)
   if (route.file) params.set("file", route.file)
+  if (route.file && route.diff) params.set("diff", "1")
   if (route.app) params.set("app", route.app)
   const hash = `#${params.toString()}`
   if (hash !== window.location.hash) window.history.pushState(null, "", hash)
@@ -214,20 +217,20 @@ function Workspace() {
   const closePreview = () => {
     const back = previewReturn.current
     previewReturn.current = null
-    setRoute(back?.route ?? { chat: undefined, session: undefined, file: undefined, app: undefined })
+    setRoute(back?.route ?? { chat: undefined, session: undefined, file: undefined, diff: undefined, app: undefined })
     if (back?.explorer) setExplorer((e) => ({ ...e, open: true }))
   }
   const go = (next: Partial<Route>, browser = false) => {
     setOpenBrowserFor(browser ? next.session : undefined)
     previewReturn.current = null
     setSelectSessions(false)
-    setRoute({ chat: undefined, session: undefined, file: undefined, app: undefined, ...next })
+    setRoute({ chat: undefined, session: undefined, file: undefined, diff: undefined, app: undefined, ...next })
   }
-  const openFile = (path: string, fromExplorer = false) => {
+  const openFile = (path: string, fromExplorer = false, diff = false) => {
     // From one file to another the way back stays the same; only reopening the explorer may change.
     const back = route.file && previewReturn.current ? previewReturn.current.route : { ...route, file: undefined }
     previewReturn.current = { route: back, explorer: fromExplorer || Boolean(route.file && previewReturn.current?.explorer) }
-    setRoute({ file: path, chat: undefined, session: undefined, app: undefined })
+    setRoute({ file: path, diff: diff || undefined, chat: undefined, session: undefined, app: undefined })
   }
 
   const nav: Nav = useMemo(
@@ -235,7 +238,7 @@ function Workspace() {
       home: () => go({}),
       openChat: (id) => go({ chat: id }),
       openSession: (key, folder) => go({ session: key, ...(folder !== undefined ? { folder } : {}) }),
-      openFile: (path) => openFile(path),
+      openFile: (path, options) => openFile(path, false, options?.diff),
       openExplorer: (folder) => setExplorer({ open: true, folder, query: "" }),
       openApplet: (slug) => go({ app: slug }),
       newSession: (folder, options) => setNewSession({ folder, options }),
@@ -383,7 +386,7 @@ function Workspace() {
             ) : route.session ? (
               <SessionView key={route.session} sessionKey={route.session} initialBrowserShown={route.session === openBrowserFor} header={back} onDeleted={nav.home} onSelectSessions={() => { nav.home(); setSelectSessions(true) }} />
             ) : route.file ? (
-              <FileViewer path={route.file} onClose={closePreview} />
+              <FileViewer key={`${route.file}:${route.diff ? "diff" : ""}`} path={route.file} initialDiff={route.diff} onClose={closePreview} />
             ) : route.app ? (
               <AppletView key={route.app} slug={route.app} header={back} />
             ) : (

@@ -1,12 +1,13 @@
 import { useLocale } from "@/lib/i18n"
-import { ArrowLeft, Code, Download, Eye, File, FileQuestion, FileX, Loader2, Pencil, Save, Search, X } from "lucide-react"
+import { ArrowLeft, Code, Download, Eye, File, FileQuestion, FileX, GitCompare, Loader2, Pencil, Save, Search, X } from "lucide-react"
 import { lazy, Suspense, useContext, useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import { CodeBlock, languageFor } from "@/components/code-block"
+import { DiffView } from "@/components/diff-view"
 import { Markdown } from "@/components/markdown"
 import { PreviewErrorBoundary } from "@/components/preview-error-boundary"
 import { Button } from "@/components/ui/button"
-import { api, ApiError } from "@/lib/api"
+import { api, ApiError, type FileDiff } from "@/lib/api"
 import { markMissing } from "@/lib/missing-files"
 import { NavContext } from "@/lib/nav"
 import { formatBytes } from "@/lib/utils"
@@ -153,6 +154,17 @@ function TextEditor({ path, text, mtime, onSaved, onClose }: { path: string; tex
   )
 }
 
+/** The file's uncommitted changes (null outside a repository or when unchanged), reloaded with `version`. */
+function useDiff(path: string, version: unknown) {
+  const [diff, setDiff] = useState<FileDiff | null>()
+  useEffect(() => {
+    let alive = true
+    api.fileDiff(path).then((d) => alive && setDiff(d), () => alive && setDiff(null))
+    return () => { alive = false }
+  }, [path, version])
+  return diff
+}
+
 /** Whether `path` is gone (404), checked once per path; other errors are left to the viewers. */
 function useMissing(path: string) {
   const [missing, setMissing] = useState(false)
@@ -220,7 +232,7 @@ function NotFound({ path }: { path: string }) {
   )
 }
 
-export function FileViewer({ path, onClose }: { path: string; onClose?: () => void }) {
+export function FileViewer({ path, onClose, initialDiff = false }: { path: string; onClose?: () => void; initialDiff?: boolean }) {
   const { t: tr } = useLocale()
   const kind = kindOf(path)
   const needsText = kind === "html" || kind === "markdown" || kind === "csv" || kind === "text"
@@ -228,6 +240,8 @@ export function FileViewer({ path, onClose }: { path: string; onClose?: () => vo
   const [source, setSource] = useState(false)
   const [editing, setEditing] = useState(false)
   const missing = useMissing(path)
+  const diff = useDiff(path, mtime)
+  const [showDiff, setShowDiff] = useState(initialDiff)
   const name = path.split("/").pop() ?? path
   const url = api.rawUrl(path)
   const rows = useMemo(() => (kind === "csv" && text ? parseCsv(text, path.toLowerCase().endsWith(".tsv") ? "\t" : ",") : []), [kind, text, path])
@@ -237,9 +251,12 @@ export function FileViewer({ path, onClose }: { path: string; onClose?: () => vo
   }, [path])
 
   const canToggle = (kind === "html" || kind === "markdown" || kind === "csv") && text !== undefined
+  // A deleted file has only its changes left to show.
+  const diffShown = Boolean(diff) && !editing && (showDiff || missing)
 
   let body: React.ReactNode
-  if (missing) body = <NotFound path={path} />
+  if (diffShown && diff) body = <DiffView diff={diff} />
+  else if (missing) body = <NotFound path={path} />
   else if (kind === "image") body = <img src={url} alt={name} className="mx-auto max-h-full max-w-full object-contain" />
   else if (kind === "video") body = <video src={url} controls playsInline className="mx-auto max-h-full max-w-full" />
   else if (kind === "audio") body = <audio src={url} controls className="mx-auto mt-8 w-full max-w-md" />
@@ -299,13 +316,19 @@ export function FileViewer({ path, onClose }: { path: string; onClose?: () => vo
         <span className="min-w-0 flex-1 truncate text-sm" title={path}>
           {onClose && <span className="text-muted-foreground">{path.slice(0, path.length - name.length)}</span>}<strong>{name}</strong>
         </span>
-        {needsText && text !== undefined && !editing && (
+        {diff && !editing && !missing && (
+          <Button variant={showDiff ? "secondary" : "ghost"} size="sm" onClick={() => setShowDiff((d) => !d)} aria-pressed={showDiff} title={showDiff ? "Show the file" : "Show the uncommitted changes"}>
+            <GitCompare />
+            <span className="hidden sm:inline">Changes</span>
+          </Button>
+        )}
+        {needsText && text !== undefined && !editing && !diffShown && (
           <Button variant="ghost" size="sm" onClick={() => setEditing(true)}>
             <Pencil />
             <span className="hidden sm:inline">{tr("ui.edit-530164")}</span>
           </Button>
         )}
-        {canToggle && !editing && (
+        {canToggle && !editing && !diffShown && (
           <Button variant="ghost" size="sm" onClick={() => setSource((s) => !s)}>
             {source ? <Eye /> : <Code />}
             <span className="hidden sm:inline">{source ? "Preview" : "Source"}</span>

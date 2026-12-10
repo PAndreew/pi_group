@@ -5,7 +5,8 @@ export interface Nav {
   home: () => void
   openChat: (id: string) => void
   openSession: (key: string, folder?: string) => void
-  openFile: (path: string) => void
+  /** diff: show its uncommitted changes first (the git changes list). */
+  openFile: (path: string, options?: { diff?: boolean }) => void
   /** The folders-and-files modal, starting at `folder`; it comes back when a file opened from it is closed. */
   openExplorer: (folder: string) => void
   openApplet: (slug: string) => void
