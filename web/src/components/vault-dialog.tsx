@@ -143,7 +143,7 @@ export function VaultDialog({ open, onOpenChange, prefill }: { open: boolean; on
                 </SelectContent>
               </Select>
             </div>
-            <div className="space-y-1.5">
+            <div className="min-w-0 space-y-1.5">
               {!secrets && <Loader2 className="mx-auto animate-spin text-muted-foreground" />}
               {secrets?.length === 0 && editing !== "new" && <p className="text-sm text-muted-foreground">{tr("ui.no-secrets-yet-c3d50e")}</p>}
               {secrets?.map((s) =>
@@ -181,7 +181,7 @@ export function VaultDialog({ open, onOpenChange, prefill }: { open: boolean; on
                         <Trash2 />
                       </Button>
                     </div>
-                    {s.description && <p className="text-xs text-muted-foreground">{s.description}</p>}
+                    {s.description && <p className="text-xs wrap-anywhere whitespace-pre-wrap text-muted-foreground">{s.description}</p>}
                     {revealed[s.key] !== undefined && (
                       <div className="mt-1 flex items-start gap-1">
                         <pre className="max-h-32 min-w-0 flex-1 overflow-auto rounded bg-muted p-1.5 text-xs break-all whitespace-pre-wrap">{revealed[s.key]}</pre>

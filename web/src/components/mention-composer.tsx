@@ -1,9 +1,10 @@
 import { useLocale } from "@/lib/i18n"
-import { File, Folder, Trash2 } from "lucide-react"
+import { File, Folder, Monitor } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { AuthorAvatar } from "@/components/author-avatar"
-import { MachineOption } from "@/components/machine-dropup"
+import { ComposerReference } from "@/components/composer-reference"
+import { StatusDot } from "@/components/remote-machines-dialog"
 import { ComposerBox } from "@/components/composer-box"
 import { SuggestionDropup } from "@/components/suggestion-dropup"
 import { SuggestionHeader } from "@/components/suggestion-header"
@@ -29,7 +30,7 @@ export interface ParsedMessage {
   people: Person[]
 }
 
-/** When unwrapping a folder pill, keep its spaces inside the editable token. */
+/** When unwrapping a folder reference, keep its spaces inside the editable token. */
 const NBSP = "\u00a0"
 const MENTION = /(^|\s)@([\w.-]+)/g
 const PLACEHOLDER_HINTS = ["composer.placeholder", "composer.placeholderMentions", "composer.placeholderFiles"] as const
@@ -66,8 +67,8 @@ function activeToken(value: string, caret: number) {
  * Enter sends, Shift+Enter adds a line; while suggestions are open, arrows pick and Enter/Tab inserts.
  */
 export function MentionComposer({
-  value,
-  onChange,
+  value: prompt,
+  onChange: onPromptChange,
   onSubmit,
   busy,
   selfId,
@@ -91,8 +92,8 @@ export function MentionComposer({
   selfId?: string
   /**
    * What $ offers: "folder" picks the folder for a new chat, "paths" mentions files and
-   * folders, inserted as `paths` relative to `folder` so pi can open them. "session" only handles
-   * @, keeping the session's dedicated pickers and multiline Enter on touch screens.
+   * folders, inserted as `paths` relative to `folder` so pi can open them. "session" handles
+   * @ and #, keeping the session's dedicated path and skill pickers and multiline Enter on touch screens.
    */
   hash?: "folder" | "paths" | "off" | "session"
   folder?: string
@@ -108,7 +109,16 @@ export function MentionComposer({
 }) {
   const { t: tr } = useLocale()
   const selectedFolder = folderSelection?.value
-  const showHints = !value && !selectedFolder
+  // Keep picked machines in the controlled draft as a leading reference line so clearing the
+  // draft also clears its references. The textarea edits only the message after that line.
+  const [pickedMachines, setPickedMachines] = useState<Set<string>>(() => new Set())
+  const prefix = /^(#[\w.-]+(?: #[\w.-]+)*)\n/.exec(prompt)
+  const names = prefix?.[1].split(" ").map((name) => name.slice(1)) ?? []
+  const machines = names.every((name) => pickedMachines.has(name)) ? names : []
+  const value = machines.length && prefix ? prompt.slice(prefix[0].length) : prompt
+  const withReferences = (body: string, refs: string[]) => refs.length ? `${refs.map((name) => `#${name}`).join(" ")}\n${body}` : body
+  const onChange = (next: string) => onPromptChange(withReferences(next, machines))
+  const showHints = !prompt && !selectedFolder
   const hintCount = hash === "off" || (hash === "folder" && !folderSelection) ? 2 : PLACEHOLDER_HINTS.length
   const [hint, setHint] = useState(0)
   useEffect(() => {
@@ -122,11 +132,11 @@ export function MentionComposer({
   const input = useRef<HTMLTextAreaElement>(null)
   const submitting = useRef(false)
   const guard = useDraftSecretGuard(value, onChange)
-  // The folder pill sits over the start of the first line; only that line is indented, so text flows under it.
-  const pill = useRef<HTMLDivElement>(null)
+  // Indent only the first line so later lines flow under the folder reference.
+  const folderReference = useRef<HTMLDivElement>(null)
   const [indent, setIndent] = useState(0)
   useLayoutEffect(() => {
-    const el = pill.current
+    const el = folderReference.current
     if (!el) return setIndent(0)
     const measure = () => setIndent(el.offsetWidth + 6)
     measure()
@@ -145,7 +155,7 @@ export function MentionComposer({
   const [index, setIndex] = useState(0)
   const tokenAt = (next: string, caret: number) => {
     const found = activeToken(next, caret)
-    if (hash === "session" && found?.trigger !== "@") return undefined
+    if (hash === "session" && found?.trigger !== "@" && found?.trigger !== "#") return undefined
     if (found?.trigger === "/" && !found.query.startsWith("skill:")) return undefined
     if (found?.trigger === "$" && (hash === "off" || (hash === "folder" && !folderSelection))) return undefined
     return found
@@ -235,27 +245,31 @@ export function MentionComposer({
         ? "@pi "
         : s.kind === "person"
           ? `@${s.person.username} `
-          : s.kind === "machine"
-            ? `#${s.machine.name} `
           : s.kind === "skill"
             ? `/skill:${s.name} `
             : s.kind === "path"
               ? `\`${relativePath(folder, s.path)}${s.type === "dir" ? "/" : ""}\` `
               : ""
     const suffix = value.slice(caret)
-    const next = value.slice(0, token.start) + insert + (token.trigger === "@" || s.kind === "folder" ? suffix.replace(/^ /, "") : suffix)
+    const next = value.slice(0, token.start) + insert + (token.trigger === "@" || s.kind === "folder" || s.kind === "machine" ? suffix.replace(/^ /, "") : suffix)
     const at = token.start + insert.length
     // Commit the new value before restoring the caret, within the original gesture.
     if (document.activeElement !== input.current) input.current?.focus({ preventScroll: true })
     flushSync(() => {
       if (s.kind === "folder") folderSelection?.onChange(s.path)
-      onChange(next)
+      if (s.kind === "machine") {
+        const name = s.machine.name
+        setPickedMachines((picked) => picked.has(name) ? picked : new Set(picked).add(name))
+        onPromptChange(withReferences(next, machines.includes(name) ? machines : [...machines, name]))
+      } else {
+        onChange(next)
+      }
       setToken(undefined)
     })
     input.current?.setSelectionRange(at, at)
   }
 
-  const canSend = Boolean(value.trim()) || Boolean(attachmentsReady)
+  const canSend = Boolean(prompt.trim()) || Boolean(attachmentsReady)
   const submit = async () => {
     if (busy || !canSend || submitting.current) return
     setToken(undefined)
@@ -265,8 +279,8 @@ export function MentionComposer({
     }
     submitting.current = true
     try {
-      const directory = value.includes("@") ? await people() : []
-      await onSubmit(parseMessage(value, directory.filter((person) => person.id !== selfId)))
+      const directory = prompt.includes("@") ? await people() : []
+      await onSubmit(parseMessage(prompt, directory.filter((person) => person.id !== selfId)))
     } finally {
       submitting.current = false
     }
@@ -304,7 +318,12 @@ export function MentionComposer({
                     {s.person.username}
                   </>
                 )}
-                {s.kind === "machine" && <MachineOption machine={s.machine} />}
+                {s.kind === "machine" && <>
+                  <Monitor className="size-4 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 truncate font-medium">#{s.machine.name}</span>
+                  <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{s.machine.user ? `${s.machine.user}@` : ""}{s.machine.host ?? s.machine.alias}</span>
+                  <StatusDot machine={s.machine} />
+                </>}
                 {s.kind === "skill" && <span className="min-w-0 truncate" title={s.description}>/skill:{s.name}</span>}
                 {s.kind === "folder" && (
                   <>
@@ -327,21 +346,27 @@ export function MentionComposer({
     </>
   )
   const editor = (
-      <div className="relative min-w-0 flex-1 px-1">
+    <div className="min-w-0 flex-1 px-1 text-base md:text-sm">
+      {machines.length > 0 && (
+        <div className="flex flex-wrap gap-x-3 pt-1">
+          {machines.map((name) => <ComposerReference key={name} kind="machine" name={name} onRemove={() => {
+            onPromptChange(withReferences(value, machines.filter((machine) => machine !== name)))
+            setToken(undefined)
+            input.current?.focus()
+          }} />)}
+        </div>
+      )}
+      <div className="relative">
       {selectedFolder && (
-        <div ref={pill} className="absolute top-2.5 left-1 z-10 flex h-5 max-w-[50%] items-center lg:top-1.5">
-          <button type="button" aria-label={`Remove folder ${selectedFolder}`} title={`Remove folder /${selectedFolder}`} className="inline-flex h-5 max-w-full items-center gap-1 rounded-full border bg-background px-2 text-xs leading-none hover:bg-accent" onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={() => { folderSelection?.onChange(undefined); setToken(undefined); input.current?.focus() }}>
-            <Folder className="size-3 shrink-0" />
-            <span className="truncate">{selectedFolder}</span>
-            <Trash2 className="size-3 shrink-0 text-muted-foreground" />
-          </button>
+        <div ref={folderReference} className="absolute top-2 left-0 z-10 flex max-w-[50%] lg:top-1">
+          <ComposerReference kind="folder" name={selectedFolder} onRemove={() => { folderSelection?.onChange(undefined); setToken(undefined); input.current?.focus() }} />
         </div>
       )}
       <Textarea
         ref={input}
         value={value}
         aria-label={tr("composer.placeholder")}
-        placeholder={selectedFolder ? "" : tr(PLACEHOLDER_HINTS[showHints ? hint % hintCount : 0])}
+        placeholder={selectedFolder || machines.length ? "" : tr(PLACEHOLDER_HINTS[showHints ? hint % hintCount : 0])}
         rows={1}
         spellCheck={false}
         autoComplete="off"
@@ -390,6 +415,7 @@ export function MentionComposer({
         }}
       />
       </div>
+    </div>
   )
 
   return (

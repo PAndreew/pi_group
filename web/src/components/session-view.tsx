@@ -11,7 +11,6 @@ import {
   FolderInput,
   Share2,
   Trash2,
-  Folder,
   File as FileIcon,
   TriangleAlert,
   X,
@@ -26,7 +25,7 @@ import { ComposerControls } from "@/components/composer-controls"
 import { AttachmentPreview } from "@/components/attachment-preview"
 import { MessageHeader } from "@/components/message-header"
 import { ComposerTools } from "@/components/composer-tools"
-import { MachineDropup } from "@/components/machine-dropup"
+import { ComposerReference } from "@/components/composer-reference"
 import { PathDropup } from "@/components/path-dropup"
 import { InteractionCards, useInteractions } from "@/components/interaction-cards"
 import { WatchPills } from "@/components/watch-pills"
@@ -786,17 +785,21 @@ export function SessionView({ sessionKey, initialBrowserShown = false, header, o
                     onStop={running ? () => act(() => api.abort(sessionKey)) : undefined}
                   >
                   <SkillDropup value={text} sessionKey={sessionKey} onChange={setText} />
-                  <MachineDropup value={text} onChange={setText} />
                   <PathDropup value={text} folder={summary?.path ?? ""} onPick={(path, rest) => { setPaths((list) => list.includes(path) ? list : [...list, path]); setText(rest) }} />
                   {paths.length > 0 && !editing && (
-                    <div className="flex flex-wrap gap-1 px-3 pt-2">
-                      {paths.map((path) => (
-                        <button key={path} type="button" aria-label={`Remove ${path}`} title={`Remove /${path}`} className="inline-flex max-w-full items-center gap-2 rounded-full border bg-background px-3 py-1 text-sm hover:bg-accent" onMouseDown={(e) => e.preventDefault()} onClick={() => setPaths((list) => list.filter((p) => p !== path))}>
-                          {path.endsWith("/") ? <Folder className="size-3.5 shrink-0" /> : <FileIcon className="size-3.5 shrink-0" />}
-                          <span className="truncate">{path}</span>
-                          <Trash2 className="size-3.5 shrink-0 text-muted-foreground" />
-                        </button>
-                      ))}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-2 text-base md:text-sm">
+                      {paths.map((path) => {
+                        const remove = () => setPaths((list) => list.filter((p) => p !== path))
+                        return path.endsWith("/") ? (
+                          <ComposerReference key={path} kind="folder" name={path} onRemove={remove} />
+                        ) : (
+                          <button key={path} type="button" aria-label={`Remove ${path}`} title={`Remove /${path}`} className="inline-flex max-w-full items-center gap-2 rounded-full border bg-background px-3 py-1 text-sm hover:bg-accent" onMouseDown={(e) => e.preventDefault()} onClick={remove}>
+                            <FileIcon className="size-3.5 shrink-0" />
+                            <span className="truncate">{path}</span>
+                            <Trash2 className="size-3.5 shrink-0 text-muted-foreground" />
+                          </button>
+                        )
+                      })}
                     </div>
                   )}
                   </MentionComposer>
