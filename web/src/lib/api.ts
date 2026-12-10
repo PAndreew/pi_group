@@ -149,6 +149,16 @@ export interface SessionState {
   pendingDeletes?: { timestamp?: number; text: string }[]
   /** Runtimes with permission modes (Claude Code). */
   permission?: PermissionState
+  /** Processes the runtime itself runs in the background during the turn (Claude Code's background shells). */
+  backgroundTasks?: BackgroundTask[]
+}
+
+export interface BackgroundTask {
+  id: string
+  description: string
+  type?: string
+  startedAt: string
+  toolCallId?: string
 }
 
 export type PermissionMode = "auto" | "manual"
@@ -577,6 +587,7 @@ const enc = encodeURIComponent
 
 export const api = {
   watches: (key: string) => request<{ watches: ProcessWatch[] }>("GET", `/api/sessions/${enc(key)}/watches`),
+  stopBackgroundTask: (key: string, id: string) => request("POST", `/api/sessions/${enc(key)}/background/${enc(id)}/stop`),
   cancelWatch: (key: string, id: string) => request<{ watch: ProcessWatch }>("DELETE", `/api/sessions/${enc(key)}/watches/${enc(id)}`),
   interactions: (key: string) => request<{ interactions: Interaction[] }>("GET", `/api/sessions/${enc(key)}/interactions`),
   answerInteraction: (key: string, id: string, answer: { selected?: string[]; cancelled?: boolean }) => request<Interaction>("POST", `/api/sessions/${enc(key)}/interactions/${enc(id)}`, answer),

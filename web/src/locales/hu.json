@@ -565,6 +565,7 @@
     "ui.description-for-the-agent-09cec3": "Leírás az ügynökhöz",
     "ui.personal-access-token-for-github-co-92321c": "Személyes hozzáférési token a github.com/acme, repo hatókörhöz",
     "ui.waiting-on-257da8": "Várakozás",
+    "ui.in-the-background-5c1e2a": "A háttérben",
     "ui.watch-results-f29160": "Folyamatfigyelés eredményei",
     "ui.copy-link-2f84ee": "Link másolása",
     "surfaces.newSession": "Új munkamenet",

@@ -59,6 +59,20 @@ export interface SessionState {
 	/** Messages whose deletion waits for the current run to end (filled in by the session layer). */
 	pendingDeletes?: { timestamp?: number; text: string }[];
 	permission?: PermissionState;
+	/** Processes the harness itself runs in the background during a turn (Claude Code's background shells). */
+	backgroundTasks?: BackgroundTask[];
+}
+
+/** A background task the harness reported, e.g. a Bash command Claude Code started with run_in_background. */
+export interface BackgroundTask {
+	id: string;
+	/** What it runs, as the harness describes it (usually the command). */
+	description: string;
+	/** The harness's kind of task, e.g. "local_bash". */
+	type?: string;
+	startedAt: string;
+	/** The tool call that started it. */
+	toolCallId?: string;
 }
 
 export type SessionEvent =
@@ -98,6 +112,8 @@ export interface LiveSession {
 	setPermissionMode?(mode: PermissionMode): Promise<void>;
 	/** Answers the pending tool approval. */
 	answerPermission?(id: string, decision: PermissionDecision): void;
+	/** Stops one of `state.backgroundTasks`. */
+	stopBackgroundTask?(id: string): void;
 	close(): Promise<void>;
 }
 

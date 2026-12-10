@@ -21,6 +21,10 @@ if (process.argv[2] === 'auth') {
   require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
     const message = JSON.parse(line);
     if (message.type === 'control_response') return answers.get(message.response.request_id)?.(message.response.response);
+    if (message.type === 'control_request') {
+      write({type:'control_response', response:{subtype:'success', request_id: message.request_id}});
+      return answers.get('stop:' + message.request.task_id)?.();
+    }
     if (!started) { started = true; run(message.message.content); }
   });
   async function run(input) {
@@ -38,6 +42,25 @@ if (process.argv[2] === 'auth') {
       write({type:'assistant', uuid:'l' + Math.random(), message:{content:[{type:'text', text:'the answer'}]}});
       if (input === 'linger') write({type:'result', subtype:'success', is_error:false});
       setInterval(() => {}, 500); return;
+    }
+    if (input === 'background' || input === 'background old') {
+      const modern = input === 'background';
+      write({type:'assistant', uuid:'g' + Math.random(), message:{content:[{type:'tool_use', id:'bg1', name:'Bash', input:{command:'npm run dev', run_in_background:true, description:'Start the dev server'}}]}});
+      if (modern) {
+        write({type:'system', subtype:'background_tasks_changed', tasks:[{task_id:'t1', task_type:'local_bash', description:'npm run dev'}, {task_id:'amb', task_type:'local_bash', description:'housekeeping', ambient:true}]});
+        write({type:'system', subtype:'task_started', task_id:'t1', tool_use_id:'bg1', description:'npm run dev', task_type:'local_bash'});
+      }
+      write({type:'user', message:{content:[{type:'tool_result', tool_use_id:'bg1', content:'Command running in background with ID: t1. Output is being written to: /tmp/t1.output.'}]}});
+      await new Promise(resolve => answers.set('stop:t1', resolve));
+      if (modern) {
+        write({type:'system', subtype:'task_notification', task_id:'t1', status:'stopped', output_file:'/tmp/t1.output', summary:'npm run dev'});
+        write({type:'system', subtype:'background_tasks_changed', tasks:[]});
+      } else {
+        write({type:'user', message:{content:[{type:'text', text:'<task-notification>stopped</task-notification>'}]}});
+      }
+      write({type:'assistant', uuid:'h' + Math.random(), message:{content:[{type:'text', text:'stopped it'}]}});
+      write({type:'result', subtype:'success', is_error:false});
+      return;
     }
     if (/bash|Retry/.test(input)) {
       const call = {command: /new/.test(input) ? 'touch y' : 'touch x'};
@@ -220,6 +243,44 @@ test("Claude turns end at the result even when background shells linger, and a s
 		assert.deepEqual(live.state.messages.at(-1)?.content, [{ type: "text", text: "half an answer" }]);
 		assert.equal(live.state.messages.at(-1)?.stopReason, "aborted");
 		assert.deepEqual((await adapter.readSession(live.id, root))?.messages.at(-1)?.content, [{ type: "text", text: "half an answer" }]);
+	} finally {
+		await adapter.shutdown();
+		await fs.rm(root, { recursive: true, force: true });
+	}
+});
+
+test("Claude background shells show while they run and can be stopped one by one", { timeout: 10000 }, async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), "beezy-claude-bg-"));
+	const script = path.join(root, "claude.cjs");
+	await fs.writeFile(script, FAKE_CLAUDE);
+	const adapter = new ClaudeCodeAdapter(path.join(root, "history"), node, [script]);
+	const until = async (check: () => boolean) => { while (!check()) await new Promise(resolve => setTimeout(resolve, 20)); };
+	try {
+		const live = await adapter.create(root, { ownerId: "alice" });
+		/** A call, so the checks below do not narrow the type. */
+		const tasks = () => live.state.backgroundTasks ?? [];
+		assert.deepEqual(live.state.backgroundTasks, []);
+		assert.throws(() => live.stopBackgroundTask!("t1"), /no longer running/);
+
+		// Task events: the level lists it (ambient tasks hidden), task_started links the tool call.
+		let finished = done(live);
+		await live.prompt({ text: "background" });
+		await until(() => Boolean(live.state.backgroundTasks?.[0]?.toolCallId));
+		assert.deepEqual(live.state.backgroundTasks?.map(({ id, description, type, toolCallId }) => ({ id, description, type, toolCallId })), [{ id: "t1", description: "npm run dev", type: "local_bash", toolCallId: "bg1" }]);
+		assert.ok(!Number.isNaN(Date.parse(tasks()[0]?.startedAt ?? "")));
+		live.stopBackgroundTask!("t1");
+		await finished;
+		assert.deepEqual(live.state.backgroundTasks, []);
+		assert.deepEqual(live.state.messages.at(-1)?.content, [{ type: "text", text: "stopped it" }]);
+
+		// A CLI without task events: the Bash result names the task; the turn's end clears it.
+		finished = done(live);
+		await live.prompt({ text: "background old" });
+		await until(() => Boolean(live.state.backgroundTasks?.length));
+		assert.deepEqual(live.state.backgroundTasks?.map(({ id, description, toolCallId }) => ({ id, description, toolCallId })), [{ id: "t1", description: "Start the dev server", toolCallId: "bg1" }]);
+		live.stopBackgroundTask!("t1");
+		await finished;
+		assert.deepEqual(live.state.backgroundTasks, []);
 	} finally {
 		await adapter.shutdown();
 		await fs.rm(root, { recursive: true, force: true });

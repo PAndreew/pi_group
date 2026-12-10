@@ -41,7 +41,7 @@ function done(request: IDBRequest | IDBTransaction) {
 }
 
 /** Transient parts (streaming text, open dialogs, running tools) are dropped: they are stale by definition. */
-const settled = (state: SessionState): SessionState => ({ ...state, partial: null, dialogs: [], runningTools: [], toolOutputs: {} })
+const settled = (state: SessionState): SessionState => ({ ...state, partial: null, dialogs: [], runningTools: [], toolOutputs: {}, backgroundTasks: [] })
 
 export function cachedState(key: string) {
   return memory.get(scoped(key))

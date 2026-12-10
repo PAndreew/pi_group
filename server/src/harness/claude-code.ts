@@ -10,7 +10,7 @@ import { claudeEndpointEnv, claudeModels } from "../endpoints.js";
 import { redactLive } from "../live-redaction.js";
 import { HttpError } from "../paths.js";
 import { contentText, LiveSessionBase } from "./live-base.js";
-import type { AgentMessage, HarnessAdapter, ModelInfo, PermissionDecision, PermissionMode, PermissionState, PromptInput } from "./types.js";
+import type { AgentMessage, BackgroundTask, HarnessAdapter, ModelInfo, PermissionDecision, PermissionMode, PermissionState, PromptInput } from "./types.js";
 
 export const CLAUDE_CODE = "claude-code";
 /** Reading never asks; everything else follows the session's permission mode. */
@@ -92,12 +92,20 @@ class ClaudeSession extends LiveSessionBase {
 	private stop?: () => void;
 	private done?: Promise<void>;
 	private decide?: { id: string; resolve: (decision: PermissionDecision) => void };
+	/** Sends a control request to the running CLI; set only during a turn. */
+	private control?: (request: RecordValue) => void;
 	constructor(private data: Transcript, private file: string, private binary: string, private binaryArgs: string[] = []) {
 		super(data.id, data.cwd);
 		this.state.messages = data.messages;
 		this.state.name = data.name;
 		this.state.permission = { mode: data.permissionMode ?? "auto", blocked: data.blocked };
 		this.state.model = data.claudeModel ? { provider: CLAUDE_CODE, id: data.claudeModel } : undefined;
+		this.state.backgroundTasks = [];
+	}
+
+	stopBackgroundTask(id: string) {
+		if (!this.control || !this.state.backgroundTasks?.some((task) => task.id === id)) throw new HttpError(409, "This background task is no longer running");
+		this.control({ subtype: "stop_task", task_id: id });
 	}
 
 	private get mode(): PermissionMode {
@@ -172,6 +180,18 @@ class ClaudeSession extends LiveSessionBase {
 		const partial: RecordValue[] = [];
 		const seen = new Set<string>();
 		const toolNames = new Map<string, string>();
+		/** Background tasks the CLI reports as live, in the order they appeared. */
+		const tasks = new Map<string, BackgroundTask>();
+		/** Our own control requests (stop_task), to report a refusal. */
+		const requests = new Set<string>();
+		const tasksChanged = () => {
+			this.state.backgroundTasks = [...tasks.values()];
+			this.emitStatus();
+		};
+		const addTask = (id: string, description: string, extra: Partial<BackgroundTask> = {}) => {
+			const known = tasks.get(id);
+			tasks.set(id, { ...known, ...extra, id, description: description || known?.description || "Background task", startedAt: known?.startedAt ?? new Date().toISOString() });
+		};
 		const mode = this.mode;
 		const safeText = (value: string) => redactLive(`${CLAUDE_CODE}:${this.id}`, value);
 		const safeBlock = async (block: RecordValue): Promise<RecordValue> => {
@@ -226,6 +246,11 @@ class ClaudeSession extends LiveSessionBase {
 			proc.stdin.on("error", () => {});
 			// stdin stays open for the turn: permission answers go back on it. The result closes it.
 			const send = (message: object) => { if (proc.stdin.writable) proc.stdin.write(`${JSON.stringify(message)}\n`); };
+			this.control = (request) => {
+				const id = `beezy-${randomUUID()}`;
+				requests.add(id);
+				send({ type: "control_request", request_id: id, request });
+			};
 			send({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, session_id: "" });
 			try {
 				for await (const line of lines) {
@@ -246,6 +271,34 @@ class ClaudeSession extends LiveSessionBase {
 						send({ type: "control_response", response: { subtype: "success", request_id: requestId, response: decision === "deny"
 							? { behavior: "deny", message: "The user denied this in Beezy." }
 							: { behavior: "allow", updatedInput: input } } });
+						continue;
+					}
+					if (event.type === "control_response") {
+						const response = obj(event.response);
+						if (requests.delete(String(response.request_id)) && response.subtype === "error") {
+							const reason = typeof response.error === "string" ? `: ${await safeText(response.error.slice(0, 300))}` : ".";
+							this.notice("warn", `Claude Code could not stop the background task${reason}`);
+						}
+						continue;
+					}
+					// Background shells. The level event (every live task) replaces the set; the bookends add details and catch a missed level.
+					if (event.type === "system" && typeof event.subtype === "string" && /^(background_tasks_changed|task_started|task_updated|task_notification)$/.test(event.subtype)) {
+						const taskId = typeof event.task_id === "string" ? event.task_id : undefined;
+						if (event.subtype === "background_tasks_changed" && Array.isArray(event.tasks)) {
+							const live = new Set<string>();
+							for (const task of event.tasks.map(obj)) {
+								if (typeof task.task_id !== "string" || task.ambient === true || task.parent_task_id) continue;
+								live.add(task.task_id);
+								addTask(task.task_id, await safeText(String(task.description ?? "").slice(0, 500)), typeof task.task_type === "string" ? { type: task.task_type } : {});
+							}
+							for (const id of tasks.keys()) if (!live.has(id)) tasks.delete(id);
+							tasksChanged();
+						} else if (event.subtype === "task_started" && taskId && tasks.has(taskId) && typeof event.tool_use_id === "string") {
+							addTask(taskId, "", { toolCallId: event.tool_use_id });
+							tasksChanged();
+						} else if (taskId && (event.subtype === "task_notification" || ["completed", "failed", "killed"].includes(String(obj(event.patch).status)))) {
+							if (tasks.delete(taskId)) tasksChanged();
+						}
 						continue;
 					}
 					if (event.parent_tool_use_id) continue;
@@ -288,6 +341,17 @@ class ClaudeSession extends LiveSessionBase {
 							const name = toolNames.get(id);
 							if (block.type !== "tool_result" || !name) continue;
 							toolNames.delete(id);
+							// A CLI without task events still names the background shell in the result.
+							const started = name === "Bash" ? /running in background with ID: ([\w-]+)|moved to the background \(ID: ([\w-]+)\)/.exec(contentText(block.content)) : null;
+							const taskId = started?.[1] ?? started?.[2];
+							if (taskId && !tasks.has(taskId)) {
+								const call = this.state.messages.flatMap((m) => m.role === "assistant" && Array.isArray(m.content) ? m.content as RecordValue[] : [])
+									.find((b) => b.type === "toolCall" && b.id === id);
+								const args = obj(call?.arguments);
+								const description = typeof args.description === "string" ? args.description : typeof args.command === "string" ? args.command : "";
+								addTask(taskId, description.slice(0, 500), { type: "local_bash", toolCallId: id });
+								tasksChanged();
+							}
 							this.pushMessage({ role: "toolResult", toolCallId: id, toolName: name, isError: block.is_error === true,
 								content: [textBlock(await safeText(contentText(block.content)))], timestamp: Date.now() });
 						}
@@ -322,6 +386,9 @@ class ClaudeSession extends LiveSessionBase {
 			clearTimeout(timer);
 			if (child && alive(child)) killTree(child, true);
 			this.stop = undefined;
+			this.control = undefined;
+			// The CLI ends its background shells with the turn (Beezy stops any that linger), so none outlives it.
+			this.state.backgroundTasks = [];
 			// Whatever was still streaming when Stop was pressed is kept, as pi keeps a stopped answer.
 			const streamed = (this.state.partial?.content as RecordValue[] | undefined ?? []).filter(block => block.type === "text" || block.type === "thinking");
 			this.state.partial = null;

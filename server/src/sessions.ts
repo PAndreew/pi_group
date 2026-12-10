@@ -1068,6 +1068,15 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 		res.json({ ok: true });
 	});
 
+	/** Stops a background task the harness started during the turn (Claude Code's background shells). */
+	router.post("/sessions/:key/background/:id/stop", async (req, res) => {
+		const { meta, adapter } = writable(req);
+		const live = adapter.live(meta.id);
+		if (!live?.stopBackgroundTask) throw new HttpError(409, "This background task is no longer running");
+		live.stopBackgroundTask(req.params.id);
+		res.json({ ok: true });
+	});
+
 	/** Pinned sessions keep their process even when idle (background work, long waits). */
 	router.post("/sessions/:key/pin", async (req, res) => {
 		const { meta } = writable(req);

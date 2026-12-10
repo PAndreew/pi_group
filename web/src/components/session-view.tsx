@@ -705,7 +705,7 @@ export function SessionView({ sessionKey, initialBrowserShown = false, header, o
           <div className="mx-auto max-w-3xl space-y-2">
             {editing && <EditPreview text={editing.text} onCancel={cancelEdit} />}
             {reply && <ReplyPreview reply={reply} onCancel={() => setReply(undefined)} />}
-            <WatchPills key={sessionKey} sessionKey={sessionKey} canWrite={canWrite} />
+            <WatchPills key={sessionKey} sessionKey={sessionKey} canWrite={canWrite} background={state?.live && state.running ? state.backgroundTasks : undefined} />
             {queue.length > 0 && (
               <div className="flex flex-wrap gap-1">
                 {queue.map((q, i) => (
