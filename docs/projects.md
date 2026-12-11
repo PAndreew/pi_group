@@ -61,3 +61,13 @@ These were agreed in design and are not built yet:
 - **Per-project context:** instructions, extra mounts, and the history index from [project-context.md](project-context.md).
 - **Runtimes on each pro user's microVM:** every run is billed to the person who invoked it.
 - **Group runs and personal data:** a group run doesn't see the invoker's personal space unless they attach it.
+
+## Workspace snapshots
+
+Each agent turn is bracketed by checkpoints in a shadow git repository
+(`DATA_DIR/snapshots/<tenant>/<folder-hash>.git`, outside your project — your own `.git` is never
+touched). Oversized and excluded files (`node_modules/`, `dist/`, logs, files over
+`SNAPSHOT_MAX_FILE_MB`, folders over `SNAPSHOT_MAX_TOTAL_MB`) are skipped; set `SNAPSHOTS=off` to
+disable. From a session you can list checkpoints (`GET /api/sessions/:key/checkpoints`), diff one
+against another, and revert the folder's files to a checkpoint (`POST /api/sessions/:key/revert`)
+— reverting first snapshots the current state, so a revert can itself be undone.

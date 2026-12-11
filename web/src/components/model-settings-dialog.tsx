@@ -4,6 +4,10 @@ import { Cpu } from "lucide-react"
 import { DefaultsSettings } from "@/components/defaults-settings"
 import { PiProfileSettings } from "@/components/pi-profile-settings"
 import { ProjectMemorySettings } from "@/components/project-memory-settings"
+import { AgentsSettings } from "@/components/agents-settings"
+import { TasksSettings } from "@/components/tasks-settings"
+import { FederationSettings } from "@/components/federation-settings"
+import { Bot, Globe, Inbox } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Section } from "@/components/ui/section"
 
@@ -25,6 +29,15 @@ export function ModelSettingsDialog({ open, onOpenChange }: { open: boolean; onO
             <div className="border-t pt-3">
               <PiProfileSettings onConnected={() => setProviders((n) => n + 1)} />
             </div>
+          </Section>
+          <Section title={tr("ui.agents-title")} hint={tr("ui.agents-hint")} icon={<Bot />} defaultOpen>
+            <AgentsSettings />
+          </Section>
+          <Section title={tr("ui.tasks-title")} hint={tr("ui.tasks-hint")} icon={<Inbox />}>
+            <TasksSettings />
+          </Section>
+          <Section title={tr("ui.federation-title")} hint={tr("ui.federation-hint")} icon={<Globe />}>
+            <FederationSettings />
           </Section>
           <ProjectMemorySettings />
         </div>

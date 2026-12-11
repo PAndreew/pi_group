@@ -180,6 +180,8 @@ export interface UsageRecord {
 export interface CreateOptions {
 	ownerId?: string;
 	authProfile?: string;
+	/** Run the harness process through this command instead (P10 sandbox: the container runtime). */
+	sandboxCommand?: { command: string; args: string[] };
 	model?: { provider: string; id: string };
 	thinkingLevel?: string;
 	name?: string;
@@ -205,6 +207,8 @@ export interface HarnessAdapter {
 	open(id: string, cwd: string, profile?: string | null): Promise<LiveSession>;
 	create(cwd: string, options: CreateOptions): Promise<LiveSession>;
 	/** Replace the content of the `index`th message of `readSession` in a session that is not live. Absent when the harness cannot rewrite history. */
+	/** Write the harness's native transcript for `messages` (the ledger's active branch), replacing what's there. Absent: cannot resume from the ledger. */
+	materialize?(id: string, cwd: string, messages: AgentMessage[], meta: { name?: string; model?: { provider: string; id: string }; thinkingLevel?: string }): Promise<void>;
 	editMessage?(id: string, cwd: string, index: number, content: unknown): Promise<void>;
 	/** Remove the `index`th message of `readSession` from a session that is not live. Absent when the harness cannot rewrite history. */
 	deleteMessage?(id: string, cwd: string, index: number): Promise<void>;

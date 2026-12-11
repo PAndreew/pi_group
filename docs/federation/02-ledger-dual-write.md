@@ -81,3 +81,13 @@ Use the fake harness pattern from `chats.test.ts`. Cases:
 - [ ] Shadow mode is the default; a full manual session (pi and Claude Code) and a chat with an edit and a delete give `GET /api/admin/ledger/parity` → no mismatches.
 - [ ] No user-visible change.
 - [ ] Ledger errors are logged, never shown to users.
+
+## Implementation notes
+
+- Hooks landed in `sessions.ts` (turn end in `Hub.observe`, stored-session reads, `editSession`,
+  rename, real deletion) and `chats.ts` (`insert`/`update`, edit/delete routes, chat deletion);
+  all are no-ops and error-swallowing when `BEEZY_LEDGER=off`, and errors are logged, never shown.
+- Fingerprint prefix matching compares against the *edited* projection when a message was edited
+  through Beezy, so an edit event round-trips to "appended: 0" on the next sync instead of
+  re-appending the edited message as a branch.
+- Parity additionally compares chat content via `checkChatParity`; the route compares sessions.

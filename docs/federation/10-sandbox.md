@@ -50,3 +50,15 @@
 
 - [ ] A P6 task with `sandboxLocalTasks` runs end to end in a container through the gateway.
 - [ ] `docs/sandbox.md` (new): requirements, building the image, runtime choice, limits, what it protects against and what not (kernel-level escapes, the gateway being reachable).
+
+## Implementation notes
+
+- Implemented in `sandbox/container.ts`: runtime autodetection, `containerArgs` (unit-tested),
+  read-only root, dropped caps, uid 1000, `--network none` without `web`, gateway run-token
+  issuance/renewal hooks, and the remote-task policy (pi + gateway-capable model + sandbox).
+- `PiRpcAdapter` accepts a `sandboxCommand` spawn override (CreateOptions); the task runner uses
+  it via `runSandboxed` in `sessions.ts`. Container processes do not load server extensions or
+  bridge env (they do not exist in the image); `BEEZY_NO_SHELL=1` is passed for the in-container
+  config to consume.
+- Image Dockerfile added under `deploy/sandbox/`. Container integration tests skip without a
+  runtime (none in CI); argument/policy behavior is unit-tested.

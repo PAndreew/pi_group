@@ -60,3 +60,14 @@ export async function importAll(adapters: HarnessAdapter[], opts: { dryRun: bool
 - [ ] Deleting a session's native file and opening it from Beezy recreates it from the ledger and the agent continues with full history.
 - [ ] `docs/operations.md` explains the modes, the importer, and backing up `DATA_DIR/ledger.sqlite*` and `DATA_DIR/blobs/` together with `db.json`.
 - [ ] Default stays `shadow` in this phase; switching the default to `primary` is a separate one-line commit after a week of use.
+
+## Implementation notes
+
+- `materialize` implemented for pi (`harness/pi-rpc.ts`, keeps one `.bak`) and Claude Code
+  (`harness/claude-code.ts`); pi-durable has no file transcript to regenerate and is left out.
+- Primary reads are wired for the session events endpoint and, via `conversationMessages`, for
+  memory/link searches that use `readMessages`. Materialization runs before `adapter.open` in
+  `ensureLive` when fingerprints differ.
+- The importer (`ledger/import.ts`, CLI `ledger-import [--dry-run]`) imports all pi branches with
+  mapped parent ids plus a `leaf` event for pi's active leaf.
+- Default remains `shadow`.

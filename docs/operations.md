@@ -65,3 +65,26 @@ TEST_URL=http://localhost:5173 npm run test:browser --prefix web
 node web/test/folder-composer.mjs
 node web/test/readme-screenshots.mjs
 ```
+
+## The session ledger
+
+Beezy keeps an append-only, hash-chained event ledger (`DATA_DIR/ledger.sqlite` plus
+`DATA_DIR/blobs/`) behind sessions and chats. Mode is set with `BEEZY_LEDGER`:
+
+- `shadow` (default) — every finished session turn and chat message is also written to the ledger;
+  the old stores (pi JSONL, Claude Code transcripts, `chats.sqlite`, `db.json`) stay authoritative.
+  Check agreement any time with `GET /api/admin/ledger/parity` (admin only).
+- `primary` — history is read from the ledger; edits and deletes are ledger events, and harness
+  files are regenerated from the ledger when a session resumes (the original pi file is kept once
+  as `<file>.bak`).
+- `off` — no ledger writes at all.
+
+Import pre-ledger data (idempotent; `--dry-run` writes nothing):
+
+```bash
+cd server && npm run user:dev -- ledger-import --dry-run
+cd server && npm run user:dev -- ledger-import
+```
+
+Back up `ledger.sqlite*` and `blobs/` **together with** `db.json`: the ledger references blobs by
+content hash, and session metadata lives in `db.json`.

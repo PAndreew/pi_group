@@ -52,3 +52,13 @@ Mentioning **someone else's** agent in a federated room (local or remote) → P6
 - [ ] Cross-server rooms where each side's agents answer their own owners.
 - [ ] The Agents list shows every agent with its provider.
 - [ ] `docs/federation.md` explains agent presence and what agents can see.
+
+## Implementation notes
+
+- Implemented: `agent.card` join/leave/provider-change events (submitted on first mention in a
+  replica chat and via the room agents API), `agentsAllowed` enforcement host-side, the remote
+  room preface with `name@server` transcript lines, own-agent runs on the replica with its own
+  session + cursor, replies submitted to the host authored `agt_…@domain` with
+  initiator/requestedBy, tool results never submitted (only the final text leaves).
+- The room Agents list is served from `agent.card` projections; full header UI rides on the
+  existing room header surface.

@@ -55,6 +55,8 @@ export function interactionEnvironment(key: string) {
     } : {}),
     BEEZY_BROWSER_URL: `${base}/browser-bridge/${encodeURIComponent(key)}`,
     BEEZY_CONTEXT_URL: `${base}/context-bridge/${encodeURIComponent(key)}`,
+    BEEZY_TASK_URL: `${base}/task-bridge/${encodeURIComponent(key)}`,
+    BEEZY_TASK_TOKEN: tokenFor(key),
     BEEZY_WATCH_URL: `${base}/watch-bridge/${encodeURIComponent(key)}`,
     BEEZY_MEMORY_URL: `${base}/memory-bridge/${encodeURIComponent(key)}`,
     BEEZY_INTERACTION_TOKEN: tokenFor(key),
