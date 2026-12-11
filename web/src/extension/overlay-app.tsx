@@ -2,11 +2,12 @@
 // Markdown. It talks to the page side (extension/content.js) over a MessagePort (picks, pinned
 // notes, its size) and to the extension's service worker over a runtime port (asking, the
 // session's live events). Started by overlay.tsx.
-import { Crosshair, GripVertical, PanelRight, Plus, Square, X } from "lucide-react"
+import { Crosshair, GripVertical, PanelRight, Plus, X } from "lucide-react"
 import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react"
 import { BrowserAsk } from "@/components/browser-ask"
+import { ContextWindowIndicator } from "@/components/context-window-indicator"
 import { Button } from "@/components/ui/button"
-import { api, type Project, type SessionState } from "@/lib/api"
+import { api, type ModelInfo, type Project, type SessionState, type SessionSummary } from "@/lib/api"
 import type { ElementRef } from "@/lib/element-refs"
 import { cn } from "@/lib/utils"
 import { repliesOf } from "./replies"
@@ -74,7 +75,8 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
   const [pending, setPending] = useState<string>()
   const [error, setError] = useState<string>()
   const [projects, setProjects] = useState<Project[]>([])
-  const [projectId, setProjectId] = useState<string>()
+  const [summary, setSummary] = useState<SessionSummary>()
+  const [catalog, setCatalog] = useState<{ harness: string; models: ModelInfo[] }>()
   const [signedOut, setSignedOut] = useState(false)
   const [visible, setVisible] = useState(document.visibilityState === "visible")
   const [everywhere, setEverywhere] = useState(hello.everywhere)
@@ -83,7 +85,6 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
   const beezyOpen = useRef(false)
   const worker = useRef<{ postMessage: (m: unknown) => void } | null>(null)
   const root = useRef<HTMLDivElement>(null)
-  const origin = page.url ? new URL(page.url).origin : ""
   /** Opened on purpose (toolbar button, a pick): wins over the saved folded state. */
   const opened = useRef(false)
   // Open or folded is one state for every tab, so switching tabs keeps the bar as it was.
@@ -219,13 +220,23 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
     api.projects().then(({ projects }) => setProjects(projects), (e: { status?: number }) => e.status === 401 && setSignedOut(true))
   }, [])
   useEffect(() => {
-    if (!origin || !projects.length) return
-    void chrome.storage.local.get(`project:${origin}`).then((v: Record<string, string>) => {
-      const saved = v[`project:${origin}`]
-      // The conversation's project, else the one in use (also after starting a new conversation).
-      setProjectId((current) => thread?.projectId ?? current ?? (projects.some((p) => p.id === saved) ? saved : projectFor(projects, hello.siteFolder)))
-    })
-  }, [origin, projects, hello.siteFolder, thread?.projectId])
+    if (!key || !visible) return
+    let active = true
+    void api.session(key).then(({ session }) => { if (active) setSummary(session) }, () => {})
+    return () => { active = false }
+  }, [key, visible])
+  const session = key && summary?.key === key ? summary : undefined
+  const harness = session?.harness
+  useEffect(() => {
+    if (!harness) return
+    let active = true
+    void api.models(harness).then(({ models }) => { if (active) setCatalog({ harness, models }) }, () => {})
+    return () => { active = false }
+  }, [harness])
+  const current = shownKey.current === key ? state : EMPTY
+  const model = catalog && catalog.harness === harness ? catalog.models.find((m) => m.id === current.model?.id && m.provider === current.model?.provider) : undefined
+  const capacity = model?.contextWindow ?? 0
+  const projectId = thread ? thread.projectId : projectFor(projects, hello.siteFolder)
   const project = projects.find((p) => p.id === projectId)
 
   const replies = useMemo(() => {
@@ -341,12 +352,6 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
     setError(undefined)
     setState(EMPTY)
   }
-  /** Another project: the next question starts a new conversation there. */
-  const newThread = () => {
-    worker.current?.postMessage({ type: "new-thread" })
-    setThread(undefined)
-    reset()
-  }
   /**
    * +: a new empty session, opened in Beezy. With Beezy closed it opens in the side panel, which
    * has to be opened right from the click (the user's gesture); the worker then points it there.
@@ -402,23 +407,6 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
       >
         <GripVertical className="size-4" />
       </span>
-      <select
-        value={projectId ?? ""}
-        onChange={(e) => {
-          setProjectId(e.target.value)
-          if (origin) void chrome.storage.local.set({ [`project:${origin}`]: e.target.value })
-          // Another project is another conversation.
-          if (thread && thread.projectId !== e.target.value) newThread()
-        }}
-        title={project ? `Questions go to ${project.name} (${folder || "the shared folder"})` : "Project"}
-        aria-label="Project"
-        className="composer-icon h-8 max-w-32 shrink-0 cursor-pointer truncate rounded-full bg-transparent px-2.5 text-xs outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring/50"
-      >
-        {!projects.length && <option value="">{signedOut ? "Signed out" : "…"}</option>}
-        {projects.map((p) => (
-          <option key={p.id} value={p.id}>{p.name}</option>
-        ))}
-      </select>
       <button
         type="button"
         className={cn(ICON_BUTTON, picking ? "bg-sky-500 text-white hover:bg-sky-600" : "composer-icon")}
@@ -429,16 +417,25 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
       >
         <Crosshair className={ICON} />
       </button>
-      {running && thread?.key ? (
-        <button type="button" className={cn(ICON_BUTTON, "text-destructive")} onClick={stop} title="Stop the agent" aria-label="Stop the agent">
-          <Square className="size-4 fill-current" />
-        </button>
-      ) : (
+      {!running && (
         <button type="button" className={cn(ICON_BUTTON, "composer-icon")} onClick={newSession} title="New session, opened in Beezy" aria-label="New session">
           <Plus className={ICON} />
         </button>
       )}
     </>
+  )
+
+  const title = current.name || session?.name || session?.firstMessage || "New session"
+  const runtime = harness === "claude-code" ? "Claude Code" : harness === "pi-durable" ? "Pi Durable" : harness === "pi" ? "Pi" : harness
+  const modelLabel = model?.name ?? current.model?.id
+  const footer = key && !signedOut && (
+    <div key={key} data-edge className="pointer-events-auto -mt-1 flex min-w-0 max-w-full items-start gap-1.5 rounded-2xl bg-background px-2.5 text-xs text-muted-foreground shadow-sm">
+      <span className="truncate py-1.5 font-medium text-foreground" title={title}>{title}</span>
+      {(runtime || modelLabel) && <span className="max-w-[55%] min-w-0 shrink-0 truncate py-1.5" title={[runtime, modelLabel].filter(Boolean).join(" · ")}>
+        {[runtime, modelLabel].filter(Boolean).join(" · ")}
+      </span>}
+      {model && Number.isFinite(capacity) && capacity > 0 && <div className="min-w-0"><ContextWindowIndicator messages={current.messages} model={model} capacity={capacity} inline /></div>}
+    </div>
   )
 
   return (
@@ -462,11 +459,13 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
         onRemoveQuote={() => setQuote("")}
         onRemovePick={(id) => setPicks((list) => list.filter((p) => p.id !== id))}
         onSend={send}
-        disabled={signedOut ? `Sign in to Beezy (${hello.base}) in this browser` : undefined}
+        onStop={current.running && key ? stop : undefined}
+        disabled={signedOut ? `Sign in to Beezy (${hello.base}) in this browser` : running ? "Waiting for the agent" : undefined}
         // Folded, the bar is only its button: answers wait until it is opened again.
         replies={open ? replies : []}
         folder={thread?.path ?? folder}
         leading={leading}
+        footer={footer}
         composer
         answerActions={answerActions}
         placeholder={picks.length ? "Ask about the picked elements, or ask for a change" : `Ask ${project?.name ?? "Beezy"} about this page…`}

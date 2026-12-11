@@ -1,5 +1,5 @@
 import { useLocale } from "@/lib/i18n"
-import { Crosshair, Loader2, MessageCircle, Send, SendHorizontal, X } from "lucide-react"
+import { Crosshair, Loader2, MessageCircle, Pause, Send, SendHorizontal, X } from "lucide-react"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import { Markdown } from "@/components/markdown"
 import { MessageTime } from "@/components/message-time"
@@ -23,12 +23,14 @@ export function BrowserAsk({
   onRemoveQuote,
   onRemovePick,
   onSend,
+  onStop,
   disabled,
   replies,
   folder,
   className,
   answerClassName,
   leading,
+  footer,
   answerActions,
   placeholder,
   composer = false,
@@ -41,14 +43,17 @@ export function BrowserAsk({
   onRemovePick: (id: string) => void
   /** Resolves once the question is sent; rejects (and keeps the text) when it was not. */
   onSend: (text: string) => Promise<void>
+  onStop?: () => void
   disabled?: string
   replies: BrowserAnswer[]
   folder?: string
   /** Where it sits; by default floating over the shared browser's page. */
   className?: string
   answerClassName?: string
-  /** Controls in front of the question field (the extension: project and pick). */
+  /** Controls in front of the question field. */
   leading?: ReactNode
+  /** Session details below the open input. */
+  footer?: ReactNode
   /** Extra buttons in the answer's header. */
   answerActions?: ReactNode
   placeholder?: string
@@ -74,8 +79,9 @@ export function BrowserAsk({
     if (el) el.scrollTop = el.scrollHeight
   }, [answer?.text])
 
+  const stopLabel = tr("composer.pause")
   const send = async () => {
-    if ((!text.trim() && !picks.length && !quote) || disabled || sending) return
+    if (onStop || (!text.trim() && !picks.length && !quote) || disabled || sending) return
     setSending(true)
     try {
       await onSend(text.trim())
@@ -119,7 +125,7 @@ export function BrowserAsk({
         </div>
       )}
       {open && quote && <div data-edge className="pointer-events-auto flex w-full max-w-lg items-start gap-2 rounded-lg bg-background p-2 text-sm shadow"><blockquote className="line-clamp-3 min-w-0 flex-1 break-words">{quote}</blockquote><Button type="button" size="icon-sm" variant="ghost" onClick={onRemoveQuote} aria-label={tr("ui.remove-selected-text-5bb410")}><X /></Button></div>}
-      {open ? (
+      {open ? (<>
         <form
           data-edge
           data-composer-box={composer || undefined}
@@ -162,12 +168,13 @@ export function BrowserAsk({
               className={cn("flex-1 resize-none bg-transparent text-sm outline-none [field-sizing:content]", composer ? "max-h-48 min-h-8 min-w-0 px-1 py-1 leading-6" : "max-h-32 min-h-9 px-2 py-2")}
               aria-label={tr("ui.ask-about-this-page-fd49bd")}
             />
-            <Button type="submit" size="icon" className={cn("shrink-0 rounded-full", composer ? "composer-send size-8 disabled:opacity-35" : "size-9")} disabled={Boolean(disabled) || sending || (!text.trim() && !picks.length && !quote)} title={disabled ?? "Send"} aria-label={tr("ui.send-9bc257")}>
-              {composer ? sending ? <Loader2 className="size-[18px] animate-spin" /> : <SendHorizontal className="size-[18px]" /> : sending ? <Loader2 className="animate-spin" /> : <Send />}
+            <Button type={onStop ? "button" : "submit"} onClick={onStop} size="icon" className={cn("shrink-0 rounded-full", composer ? "composer-send size-8 disabled:opacity-35 [&_svg]:size-[18px]" : "size-9")} disabled={!onStop && (Boolean(disabled) || sending || (!text.trim() && !picks.length && !quote))} title={onStop ? stopLabel : disabled ?? "Send"} aria-label={onStop ? stopLabel : tr("ui.send-9bc257")}>
+              {onStop ? <Pause className="pause-shimmer" /> : sending ? <Loader2 className="animate-spin" /> : composer ? <SendHorizontal /> : <Send />}
             </Button>
           </div>
         </form>
-      ) : (
+        {footer}
+      </>) : (
         <Button
           type="button"
           size="icon"

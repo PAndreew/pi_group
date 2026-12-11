@@ -3,11 +3,11 @@
 The extension in [`extension/`](../extension) brings Beezy into your own browser: Chrome, Edge, Brave and other Chromium browsers, version 116 or later. In Edge, load it from `edge://extensions`.
 
 - **Chat bar.** A chat bar at the bottom of the page uses the same components as the app: the shared browser's ask box, styled like the app's message box (fully rounded, its colours, 32px round buttons with 18px icons), and the app's Markdown. The input, answer and other surfaces of the bar have a 1.5px edge that stands out from the page: white on dark pages, black on light ones. `content.js` judges the page by the first solid background under the bar. Ask about the page, and the answer shows above the bar, with numbered buttons for earlier questions. Fold the bar into a small button at the bottom right. Open or folded applies to every tab.
-- **Stop and new session.** While the agent works, ■ in the bar stops it; otherwise + creates a new, empty and untitled session and opens it in Beezy: in the Beezy tab or side panel in use, or else in the side panel. The bar follows its session passively, so deleting the session in Beezy works while the bar is open: the bar then starts over.
-- **Moving the bar.** When it covers part of a page, drag the bar by its grip (⋮⋮, left of the project picker), or drag the folded button. The spot is kept per site and stays inside the window. Double-click the grip to put the bar back.
+- **Stop and new session.** While the agent works, Send turns into Pause, which stops the current run. When idle, + creates an empty, untitled session and opens it in Beezy: in the Beezy tab or side panel in use, or else in the side panel. The bar follows its session passively, so deleting the session in Beezy works while the bar is open: the bar then starts over.
+- **Moving the bar.** When it covers part of a page, drag the bar by its grip (⋮⋮, at the left of the input), or drag the folded button. The spot is kept per site and stays inside the window. Double-click the grip to put the bar back.
 - **The session open in Beezy.** When Beezy is open (the side panel, or a tab), the bar talks to the session it shows: the bar's questions, picks and answers go there, and the bar switches when Beezy opens another session. On Beezy's home page, or any view without a session, the next question starts a new, untitled session and Beezy opens it. With several, the side panel or Beezy tab used last counts. With Beezy closed the bar keeps its own conversation.
 - **One conversation across tabs and sites.** The conversation follows you from tab to tab and site to site, so you can gather information from several pages in one session. Each question says which page it was asked on, and pinned notes only show on that page. **+** in an answer starts a new conversation, for every tab.
-- **Project picker.** Choose which project your questions go to. The default is the project whose folder holds the site's folder (see setup). Switching project starts a new conversation, since a conversation belongs to one project.
+- **Session details.** Below the input, the bar shows the current session’s name, harness, model, and context window when available. It keeps the session’s project; if there is no session, it defaults to the project whose folder holds the site’s folder (see setup).
 - **Picking.** Use the ⌖ button in the bar, the toolbar button, or <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>:
   - click an element, Shift+click several, or drag over an area;
   - ↑ and ↓ step to the element around or inside the one under the pointer;
@@ -69,7 +69,7 @@ A conversation is a session named `🧭 <title of the page it started on>`. It i
 - the login from the extension, the bar and the side panel;
 - a pick with its screenshot;
 - the streamed answer in the bar, with a pinned note;
-- the project picker;
+- the session details, automatic project routing, and Send switching to Pause;
 - opening the side panel;
 - folding the bar, restoring it after a reload, and the bar on every page.
 

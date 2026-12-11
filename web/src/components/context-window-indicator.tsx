@@ -5,7 +5,7 @@ import { lastContextTokens } from "@/lib/context-window"
 import { useLocale } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
-export function ContextWindowIndicator({ messages, model, capacity }: { messages: AgentMessage[]; model: ModelInfo; capacity: number }) {
+export function ContextWindowIndicator({ messages, model, capacity, inline }: { messages: AgentMessage[]; model: ModelInfo; capacity: number; inline?: boolean }) {
   const { language, t } = useLocale()
   const used = useMemo(() => lastContextTokens(messages, model), [messages, model])
   const remaining = used === undefined ? undefined : Math.max(0, capacity - used)
@@ -14,22 +14,31 @@ export function ContextWindowIndicator({ messages, model, capacity }: { messages
   const summary = fraction === undefined ? t("composer.contextUnavailable") : t("composer.contextRemaining", {
     percent: fraction.toLocaleString(language, { style: "percent", maximumFractionDigits: 1 }),
   })
+  const label = `${title}: ${summary}`
+  const triggerClass = cn("grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring", fraction !== undefined && fraction < 0.1 && "text-destructive")
+  const ring = <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.8">
+    <circle cx="8" cy="8" r="6" opacity="0.35" strokeDasharray={fraction === undefined ? "2 2" : undefined} />
+    {fraction !== undefined && fraction > 0 && <circle cx="8" cy="8" r="6" pathLength="100" strokeDasharray={`${fraction * 100} 100`} transform="rotate(-90 8 8)" />}
+  </svg>
+  const info = <>
+    <div className="font-medium">{title}</div>
+    <div>{summary}</div>
+    {remaining !== undefined && <div className="text-muted-foreground">{t("composer.contextTokens", {
+      remaining: remaining.toLocaleString(language), capacity: capacity.toLocaleString(language),
+    })}</div>}
+  </>
+  // In the extension the iframe grows with the bar; a floating portal could be clipped.
+  if (inline) return <details>
+    <summary aria-label={label} title={label} className={cn(triggerClass, "cursor-pointer list-none [&::-webkit-details-marker]:hidden")}>{ring}</summary>
+    <div className="max-w-40 pb-1 [overflow-wrap:anywhere]">{info}</div>
+  </details>
   return <Popover.Root>
     <Popover.Trigger asChild>
-      <button type="button" aria-label={`${title}: ${summary}`} title={`${title}: ${summary}`} className={cn("grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring", fraction !== undefined && fraction < 0.1 && "text-destructive")}>
-        <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.8">
-          <circle cx="8" cy="8" r="6" opacity="0.35" strokeDasharray={fraction === undefined ? "2 2" : undefined} />
-          {fraction !== undefined && fraction > 0 && <circle cx="8" cy="8" r="6" pathLength="100" strokeDasharray={`${fraction * 100} 100`} transform="rotate(-90 8 8)" />}
-        </svg>
-      </button>
+      <button type="button" aria-label={label} title={label} className={triggerClass}>{ring}</button>
     </Popover.Trigger>
     <Popover.Portal>
       <Popover.Content aria-label={title} side="top" align="end" sideOffset={6} collisionPadding={8} className="z-[100] max-w-[min(16rem,calc(100vw-1rem))] rounded-xl border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md">
-        <div className="font-medium">{title}</div>
-        <div>{summary}</div>
-        {remaining !== undefined && <div className="text-muted-foreground">{t("composer.contextTokens", {
-          remaining: remaining.toLocaleString(language), capacity: capacity.toLocaleString(language),
-        })}</div>}
+        {info}
       </Popover.Content>
     </Popover.Portal>
   </Popover.Root>

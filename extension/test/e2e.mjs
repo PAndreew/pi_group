@@ -1,7 +1,7 @@
 // End-to-end check of the extension in Chromium against a stand-in Beezy server: the login cookie
 // reaches Beezy from the extension, the chat bar and the side panel; picking sends the element and
 // a screenshot; the answer streams into the bar (the web app's components) and pins a note on the
-// page; the project picker routes questions; the bar comes back after a reload and can come with
+// page; the footer follows the session; the bar comes back after a reload and can come with
 // every page. Run: node extension/test/e2e.mjs (Playwright from web/node_modules; build the bar
 // first with npm run build:extension; BROWSER_CHANNEL=msedge for an installed Edge).
 import assert from "node:assert/strict"
@@ -30,9 +30,9 @@ function play(key, send) {
   const mine = sessions.get(key) ?? []
   if (!mine.length) return send({ type: "state", state: { messages: [], partial: null, running: false } })
   const user = (a, i) => ({ role: "user", timestamp: 10 * i + 1, content: [{ type: "text", text: `${a.text}\n\n<browser-extension>\nnote\n</browser-extension>` }] })
-  const answer = (i) => ({ role: "assistant", timestamp: 10 * i + 2, content: [{ type: "text", text: 'It is red because of **`.danger`** in `src/app.css`.\n\n```page-notes\n[{"selector": "#title", "note": "This heading uses the same colour."}]\n```' }] })
+  const answer = (i) => ({ role: "assistant", timestamp: 10 * i + 2, provider: "demo", model: "model-a", usage: { totalTokens: 2000 }, content: [{ type: "text", text: 'It is red because of **`.danger`** in `src/app.css`.\n\n```page-notes\n[{"selector": "#title", "note": "This heading uses the same colour."}]\n```' }] })
   const done = mine.slice(0, -1).flatMap((a, i) => [user(a, i), answer(i)])
-  send({ type: "state", state: { messages: [...done, user(mine.at(-1), mine.length - 1)], partial: { role: "assistant", content: [{ type: "toolCall", name: "read" }] }, running: true } })
+  send({ type: "state", state: { messages: [...done, user(mine.at(-1), mine.length - 1)], partial: { role: "assistant", content: [{ type: "toolCall", name: "read" }] }, running: true, model: { provider: "demo", id: "model-a" } } })
   // A long run: it only ends when stopped.
   if (/slow/.test(mine.at(-1)?.text ?? "")) return
   setTimeout(() => {
@@ -90,8 +90,12 @@ const beezy = http.createServer((req, res) => {
     })
     return
   }
+  if (url.pathname === "/api/harnesses/pi/models") return res.end(JSON.stringify({ models: [
+    { provider: "demo", id: "model-a", name: "Demo Model A", contextWindow: 10000 },
+    { provider: "demo", id: "model-b", name: "Demo Model B", contextWindow: 8000 },
+  ] }))
   const summary = /^\/api\/sessions\/pi%3A(\d+)$/.exec(url.pathname)
-  if (summary) return res.end(JSON.stringify({ session: { key: `pi:${summary[1]}`, path: "shop", projectId: "shop" } }))
+  if (summary) return res.end(JSON.stringify({ session: { key: `pi:${summary[1]}`, harness: "pi", name: summary[1] === "1" ? "Checkout review" : undefined, path: "shop", projectId: "shop" } }))
   const abort = /^\/api\/sessions\/pi%3A(\d+)\/abort$/.exec(url.pathname)
   if (abort && req.method === "POST") {
     aborts.push(`pi:${abort[1]}`)
@@ -188,7 +192,8 @@ try {
   await waitFor(() => barFrame()?.$("textarea"), "the chat bar")
   const bar = barFrame()
   await bar.waitForSelector("textarea")
-  await waitFor(async () => (await bar.$eval("select", (s) => s.value)) === "shop", "the site's project")
+  await bar.waitForSelector('textarea[placeholder*="Shop"]')
+  assert.equal(await bar.$('select[aria-label="Project"]'), null, "no project picker")
   const save = await page.locator("#save").boundingBox()
   await page.mouse.move(save.x + 10, save.y + 10)
   await page.mouse.move(save.x + 20, save.y + 12)
@@ -211,7 +216,14 @@ try {
   await bar.waitForSelector("text=It is red because of")
   assert.equal(await bar.textContent("strong code, b code, code"), ".danger", "the app's Markdown")
   assert.equal(await bar.$("text=page-notes"), null, "the notes block is not shown as text")
-  await page.waitForTimeout(600)
+  await bar.waitForSelector('text=Checkout review')
+  await bar.waitForSelector('text=Pi · Demo Model A')
+  await bar.click('summary[aria-label*="80% remaining"]')
+  await bar.waitForSelector('text=8,000 of 10,000 tokens left')
+  await bar.click('summary[aria-label*="80% remaining"]')
+  for (const send of streams.get("pi:1") ?? []) send({ type: "status", status: { running: false, name: "Renamed checkout", model: { provider: "demo", id: "model-b" } } })
+  await bar.waitForSelector('text=Renamed checkout')
+  await bar.waitForSelector('text=Pi · Demo Model B')
   await shot(page, "3-answer")
 
   // The note pinned on the heading opens from its number.
@@ -241,6 +253,7 @@ try {
   const barB = barOf(tabB)
   await tabB.keyboard.press("Escape")
   await barB.fill("textarea", "And on this site?")
+  await barB.waitForSelector('form button[type="submit"]:enabled')
   await barB.press("textarea", "Enter")
   await waitFor(() => asks.length === 2, "the question from the other site")
   assert.equal(asks[1].key, "pi:1", "same conversation")
@@ -262,18 +275,11 @@ try {
   await waitFor(async () => (await bar.$("text=Fresh start")) && !(await bar.$("text=Why is this red?")), "the first tab to follow the new conversation")
   await tabB.bringToFront()
 
-  // Another project is another conversation.
-  const bar1 = bar
-  const askBefore = asks.length
-  await barB.selectOption("select", "general")
-  await barB.fill("textarea", "And in general?")
-  await barB.press("textarea", "Enter")
-  await waitFor(() => asks.length === askBefore + 1, "the question in another project")
-  assert.equal(asks.at(-1).key, undefined, "a new session")
-  assert.equal(asks.at(-1).projectId, "general")
-  assert.equal(asks.at(-1).path, "pi-chat", "the project's folder, since the site's is not in it")
+  await barB.getByText('New session', { exact: true }).waitFor()
+  assert.equal(await barB.$('text=Checkout review'), null, "the previous session title is gone")
 
   // Folded, the bar is a small button at the bottom right, in every tab.
+  const bar1 = bar
   await barB.press("textarea", "Escape")
   await page.bringToFront()
   await waitFor(async () => !(await bar1.$("textarea")), "the first tab's bar to fold too")
@@ -282,7 +288,7 @@ try {
   // After a reload, the toolbar button brings the conversation back.
   await page.reload()
   await start()
-  await waitFor(() => barFrame()?.$("text=And in general?"), "the restored conversation")
+  await waitFor(() => barFrame()?.$("text=Fresh start"), "the restored conversation")
   await page.keyboard.press("Escape")
   await waitFor(async () => (await barFrame().getAttribute('[aria-label="Pick elements"]', "aria-pressed")) === "false", "Esc to stop picking")
   assert.ok(await barFrame().$("textarea"), "Esc while picking does not fold the bar")
@@ -333,13 +339,21 @@ try {
     const otherBar = other.frames().find((f) => f.url().includes("/overlay/extension-overlay.html"))
     assert.ok(streamQueries.length && streamQueries.every((q) => q === "?passive=1"), "the bar follows passively, so it never blocks deleting the session")
     await otherBar.fill("textarea", "Do something slow")
+    await otherBar.waitForSelector('form button[type="submit"]:enabled')
     await otherBar.press("textarea", "Enter")
-    await waitFor(() => otherBar.$('[aria-label="Stop the agent"]'), "the stop button while the agent runs")
+    const stop = otherBar.locator('form button[aria-label="Pause the agent"]')
+    await stop.waitFor()
+    assert.equal(await otherBar.$('form button[type="submit"]'), null, "Pause replaces Send")
     assert.equal(await otherBar.$('[aria-label="New session"]'), null, "no new session button while it runs")
     const running = await worker.evaluate(() => chrome.storage.session.get("thread").then((v) => v.thread.key))
-    await otherBar.click('[aria-label="Stop the agent"]')
+    const asksWhileRunning = asks.length
+    await otherBar.fill("textarea", "Keep this draft")
+    await otherBar.press("textarea", "Enter")
+    await stop.click()
     await waitFor(() => aborts.includes(running), "the stop request")
-    await waitFor(async () => !(await otherBar.$('[aria-label="Stop the agent"]')), "the run to end")
+    await otherBar.waitForSelector('form button[type="submit"][aria-label="Send"]:enabled')
+    assert.equal(asks.length, asksWhileRunning, "Enter does not send while Pause is shown")
+    assert.equal(await otherBar.locator("textarea").inputValue(), "Keep this draft")
     await waitFor(() => otherBar.$('[aria-label="New session"]'), "the new session button")
     await shot(other, "9a-stopped")
 
@@ -357,6 +371,7 @@ try {
     const madeBefore = made.length
     await otherBar.click('[aria-label="New session"]')
     await waitFor(() => made.length === madeBefore + 1, "New session to make one")
+    await otherBar.waitForSelector(`[data-session="${made.at(-1).key}"]`)
     await otherBar.fill("textarea", "Fresh start")
     await otherBar.press("textarea", "Enter")
     await waitFor(() => asks.at(-1)?.text === "Fresh start", "the question after New session")
@@ -374,6 +389,7 @@ try {
     await waitFor(async () => (await thread())?.key === "pi:1", "the bar to follow the session open in Beezy")
     await waitFor(() => otherBar.$("text=And on this site?"), "the open session's conversation in the bar")
     await otherBar.fill("textarea", "Into the open session")
+    await otherBar.waitForSelector('form button[type="submit"]:enabled')
     await otherBar.press("textarea", "Enter")
     await waitFor(() => asks.at(-1)?.text === "Into the open session", "the question to the open session")
     assert.equal(asks.at(-1).key, "pi:1", "asked in the session Beezy shows")
