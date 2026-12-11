@@ -8,6 +8,10 @@ Beezy is a self-hosted chat workspace for people and their coding agents. Run it
 
 [Interactive demo](https://pandreew.github.io/pi_group/) (fictional data, no sign-in).
 
+![Group chat: Alice and Sam talk, Alice mentions @pi, Beezy runs the tests and answers in the chat](docs/screenshots/group-chat-demo.gif)
+
+In a group chat, people talk to each other and bring the agent in with `@pi`. Its steps show while it works, and its answer lands in the same thread.
+
 ## Supported harnesses
 
 - **pi**: the [pi coding agent](https://github.com/earendil-works/pi) over RPC, with Beezy's tools (vault, scheduled jobs, applets, shared browser). The default.

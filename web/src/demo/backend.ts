@@ -37,6 +37,9 @@ const browserTitle = 'Weekend planner (demo)'
 let browserOpen = true
 /** Sessions driven by a recording script: no demo watches or git status. */
 const scripted = new Set<string>()
+/** The user's notification streams (chat messages as they arrive). */
+const userSources = new Set<(data: string) => void>()
+const notify = (event: object) => userSources.forEach(callback => callback(JSON.stringify(event)))
 let serial = 10
 function createSession(name: string, path = folder, id = `demo-${++serial}`, config = model) {
   const key = `pi:${id}`
@@ -170,7 +173,7 @@ async function handle(url: URL, method: string, body: Record<string, any>): Prom
     if (action === 'messages' && method === 'GET') return json({ messages: entry.messages.filter(m => m.id > Number(q.get('after')) || q.get('check')?.split(',').includes(String(m.id))) })
     if (action === 'messages' && method === 'POST' && !item) {
       const message = chatMessage(id, text('user', body.text, alice)); entry.messages.push(message)
-      if (entry.chat.pi && /@pi\b/i.test(body.text)) entry.messages.push(chatMessage(id, reply(), true))
+      if (entry.chat.pi && /@pi\b/i.test(body.text) && !scripted.has(id)) entry.messages.push(chatMessage(id, reply(), true))
       return json({ message })
     }
     const message = entry.messages.find(m => m.id === Number(item))
@@ -235,13 +238,14 @@ class DemoEvents extends EventTarget {
     queueMicrotask(() => {
       if (this.readyState === 2) return
       this.readyState = 1; this.onopen?.()
+      if (url.includes('/api/notifications')) { userSources.add(this.receive); return }
       if (!this.key || !states.has(this.key)) return
       if (!sources.has(this.key)) sources.set(this.key, new Set())
       sources.get(this.key)!.add(this.receive)
       this.receive(JSON.stringify({ type: 'state', state: states.get(this.key) }))
     })
   }
-  close() { this.readyState = 2; clearInterval(this.ping); if (this.key) sources.get(this.key)?.delete(this.receive) }
+  close() { this.readyState = 2; clearInterval(this.ping); userSources.delete(this.receive); if (this.key) sources.get(this.key)?.delete(this.receive) }
 }
 
 class DemoSocket {
@@ -315,6 +319,34 @@ export function installDemoBackend() {
       if (event.type === "partial") state.partial = event.partial
       if (event.type === "status") { Object.assign(state, event.status); session.running = state.running; return snapshot(key) }
       emit(key, event)
+    },
+    /** A chat with these people and Beezy; its replies come from the script. Returns its session key. */
+    chat(title: string, id: string, people: string[], run = title) {
+      const session = createSession(run, folder, `${id}-run`)
+      scripted.add(session.key); scripted.add(id)
+      chats.set(id, { chat: { id, title, updatedAt: new Date().toISOString(), projectId: project.id, folder, pi: true, sessionKey: session.key, members: users.filter(u => people.includes(u.username)) }, messages: [] })
+      return session.key
+    },
+    /** A message from someone in the chat. */
+    say(chatId: string, username: string, body: string) {
+      const author = users.find(u => u.username === username)!
+      const message = { ...chatMessage(chatId, text('user', body, author)), createdAt: new Date().toISOString() }
+      chats.get(chatId)!.messages.push(message)
+      notify({ type: 'chat_message', chatId, message })
+    },
+    /** Beezy's reply: working (no text) until it is given its text. */
+    reply(chatId: string, body?: string, timestamp?: number) {
+      const entry = chats.get(chatId)!
+      const working = entry.messages.find(m => m.status === 'working')
+      if (!working) {
+        const message: ChatMessage = { ...chatMessage(chatId, text('assistant', ''), true), status: 'working', createdAt: new Date().toISOString() }
+        entry.messages.push(message)
+        return notify({ type: 'chat_message', chatId, message })
+      }
+      working.message = { ...text('assistant', body ?? ''), ...(timestamp ? { timestamp } : {}) }
+      working.status = 'done'
+      working.createdAt = new Date().toISOString()
+      notify({ type: 'chat_update', chatId, message: working })
     },
   } })
 }
