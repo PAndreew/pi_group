@@ -4,6 +4,9 @@ import { config } from "../config.js";
 import { HttpError } from "../files.js";
 import { publicAddress } from "../link-preview.js";
 import { signRequest } from "./signing.js";
+import { fetchTailnet, tailnetPins } from "./tailnet.js";
+
+const pins = tailnetPins(process.env.BEEZY_FEDERATION_TAILNET_PINS ?? "");
 
 /** Well-known document of a peer (P7). */
 export interface WellKnown {
@@ -29,6 +32,8 @@ function isLoopbackDomain(domain: string): boolean {
 
 /** Resolve a domain and refuse private addresses unless insecure dev mode allows loopback. */
 async function assertPublic(domain: string): Promise<void> {
+	if (!/^[a-z0-9.-]+(?::[1-9][0-9]{0,4})?$/i.test(domain) || Number(domain.split(":")[1] ?? 443) > 65535) throw new HttpError(400, "Invalid peer authority");
+	if (pins.has(domain.toLowerCase())) return; // The transport connects to the configured IP only.
 	if (config.federationInsecure && isLoopbackDomain(domain)) return;
 	const host = domain.split(":")[0].replace(/^\[|\]$/g, "");
 	const addresses = await dnsLookup(host, { all: true }).catch(() => [] as { address: string; family: number }[]);
@@ -45,6 +50,11 @@ function isLoopbackAddress(address: string): boolean {
 function baseUrl(domain: string): string {
 	const scheme = config.federationInsecure && isLoopbackDomain(domain) ? "http" : "https";
 	return `${scheme}://${domain}`;
+}
+
+function peerFetch(url: string, domain: string, init: { method?: string; headers?: Record<string, string>; body?: string; signal: AbortSignal }): Promise<Response> {
+	const address = pins.get(domain.toLowerCase());
+	return address ? fetchTailnet(new URL(url), address, init) : fetch(url, { ...init, redirect: "manual" });
 }
 
 async function readLimited(response: Response, maxBytes = 5 * 1024 * 1024): Promise<string> {
@@ -70,7 +80,7 @@ export async function fedFetch(domain: string, path: string, init: { method: "GE
 	const headers = signRequest(init.method, url, body);
 	let response: Response;
 	try {
-		response = await fetch(url, { method: init.method, headers, body, redirect: "manual", signal: AbortSignal.timeout(init.timeoutMs ?? 10_000) });
+		response = await peerFetch(url, domain, { method: init.method, headers, body, signal: AbortSignal.timeout(init.timeoutMs ?? 10_000) });
 	} catch (error) {
 		throw new HttpError(502, `Peer ${domain} unreachable: ${(error as Error).message}`);
 	}
@@ -87,7 +97,7 @@ export async function fetchWellKnown(domain: string): Promise<WellKnown> {
 	const url = `${baseUrl(domain)}/.well-known/beezy`;
 	let response: Response;
 	try {
-		response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(10_000), headers: { Accept: "application/json" } });
+		response = await peerFetch(url, domain, { signal: AbortSignal.timeout(10_000), headers: { Accept: "application/json" } });
 	} catch (error) {
 		throw new HttpError(502, `Cannot reach ${domain}: ${(error as Error).message}`);
 	}
@@ -105,7 +115,7 @@ export async function fedFetchBytes(domain: string, path: string, timeoutMs = 30
 	const headers = signRequest("GET", url, undefined);
 	let response: Response;
 	try {
-		response = await fetch(url, { method: "GET", headers, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+		response = await peerFetch(url, domain, { method: "GET", headers, signal: AbortSignal.timeout(timeoutMs) });
 	} catch (error) {
 		throw new HttpError(502, `Peer ${domain} unreachable: ${(error as Error).message}`);
 	}

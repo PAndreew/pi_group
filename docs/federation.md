@@ -28,8 +28,12 @@ may federate). Both sides become *active*. Admins can suspend (stop exchanging),
 a peer; blocking also refuses new pairing requests from it.
 
 Server-to-server requests are signed (HTTP Message Signatures, RFC 9421 subset) with a replay
-cache and per-peer rate limits. Peers resolving to private addresses are refused unless insecure
-dev mode allows loopback.
+cache and per-peer rate limits. Private peers are refused by default. For Tailscale Serve, each
+server can set `BEEZY_FEDERATION_TAILNET_PINS=peer.example-tailnet.ts.net:8443=100.64.10.11`
+with the other server's exact HTTPS hostname, port (omit for 443), and Tailscale IPv4 address.
+Separate multiple peers with commas. The connection goes directly to that IP, still validates
+the host's TLS certificate, and does not follow redirects. This setting does not grant peer
+approval or project access. Keep insecure dev mode off; it only permits loopback for tests.
 
 ## Sharing a project
 
