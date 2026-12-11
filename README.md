@@ -16,7 +16,7 @@ Beezy is a self-hosted chat workspace for people and their coding agents. Run it
 
 ## Install
 
-Needs Node.js 22.19+, npm and Git on Linux or macOS, and a model-provider login or API key.
+Needs Node.js 24.24+ (or 22.24+ / 26.15+; earlier releases have known vulnerabilities), npm and Git on Linux or macOS, and a model-provider login or API key.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/PAndreew/pi_group/beezy-v0.1.0/deploy/install.sh | bash
@@ -29,7 +29,7 @@ Open http://localhost:8787 and sign in as `admin` with the password the installe
 
 ## Browser extension
 
-![The extension: pick an element, ask, the agent answers and pins a note, then the bar is minimised](docs/screenshots/extension-demo.gif)
+![The extension: pick an element, ask, the agent answers and pins a note while Beezy's side panel shows the same session, then the bar is minimised](docs/screenshots/extension-demo.gif)
 
 A Chromium extension (Chrome, Edge, Brave; version 116+) that puts a Beezy chat bar on any page in your own browser.
 

@@ -1,7 +1,9 @@
 // Records the README demo of the extension: pick an element, ask, the answer streams in with a
 // pinned note, the page updates, and the bar is minimised. A stand-in Beezy answers; nothing runs.
+// Next to the page, Beezy's side panel (the web app's demo build) shows the same session live.
 // Run: node extension/test/demo.mjs <out-dir> (build the bar first with npm run build:extension).
 // It writes numbered PNG frames and frames.json ({ file, ms }); docs/screenshots/make-gif.py turns them into a GIF.
+import { spawn } from "node:child_process"
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import http from "node:http"
 import { createRequire } from "node:module"
@@ -43,6 +45,7 @@ const beezy = http.createServer((req, res) => {
       asked = JSON.parse(body)
       res.end(JSON.stringify({ key: "pi:1", path: "shop" }))
       for (const send of streams) play(send)
+      play(toPanel, true)
     })
     return
   }
@@ -56,11 +59,29 @@ const beezy = http.createServer((req, res) => {
   }
   res.writeHead(404).end("{}")
 })
-const user = () => ({ role: "user", timestamp: Date.now() - 4000, content: [{ type: "text", text: `${asked.text}\n\n<browser-extension>\nnote\n</browser-extension>` }] })
+/** The prompt as server/src/extension.ts writes it, so the side panel shows the picks as cards. */
+function prompt() {
+  const lines = ["Referenced page elements (picked in the user's own browser):"]
+  asked.refs.forEach((ref, i) => {
+    lines.push(`${i + 1}. On ${asked.page.url} (${asked.page.title.replace(/[()]/g, "")}):`)
+    for (const el of ref.elements) {
+      const { x, y, width, height } = el.box
+      lines.push(`   - \`${el.selector}\`${el.text ? ` "${el.text.trim()}"` : ""} at ${Math.round(x)},${Math.round(y)} ${Math.round(width)}×${Math.round(height)}`)
+      lines.push(`     \`${el.html.replace(/\s+/g, " ").replace(/`/g, "'")}\``)
+    }
+  })
+  return `${asked.text}\n\n${lines.join("\n")}\n\n<browser-extension>\nnote\n</browser-extension>`
+}
+const user = () => ({ role: "user", timestamp: Date.now() - 4000, content: [{ type: "text", text: prompt() }] })
 const model = { provider: "anthropic", id: "claude-sonnet-4-5" }
-function play(send) {
+/** The answer, as session events. The side panel (`mirror`) gets the question as a message instead of a whole state. */
+function play(send, mirror = false) {
   if (!asked) return send({ type: "state", state: { messages: [], partial: null, running: false } })
-  send({ type: "state", state: { messages: [user()], partial: { role: "assistant", content: [{ type: "toolCall", name: "read" }] }, running: true, model } })
+  const reading = { role: "assistant", content: [{ type: "toolCall", name: "read" }] }
+  if (mirror) {
+    send({ type: "message", message: user() })
+    send({ type: "status", status: { running: true, partial: reading } })
+  } else send({ type: "state", state: { messages: [user()], partial: reading, running: true, model } })
   // Stream the answer word by word, then finish the run.
   const words = ANSWER.split(/(?<= )/)
   let shown = ""
@@ -101,6 +122,16 @@ const listen = (server) => new Promise((resolve) => server.listen(0, "127.0.0.1"
 const base = `http://127.0.0.1:${await listen(beezy)}`
 const siteUrl = `http://localhost:${await listen(site)}/`
 
+// The side panel: the web app's demo build, with a session the stand-in's events are copied into.
+const PANEL_PORT = 5399
+const vite = spawn("npx", ["vite", "--port", String(PANEL_PORT), "--strictPort"], { cwd: path.resolve(import.meta.dirname, "../../web"), env: { ...process.env, VITE_DEMO: "true" }, shell: true, stdio: "ignore" })
+const PANEL_KEY = "pi:demo-checkout"
+let panel
+let panelQueue = Promise.resolve()
+function toPanel(event) {
+  panelQueue = panelQueue.then(() => panel?.evaluate(([key, event]) => window.beezyDemo.event(key, event), [PANEL_KEY, event])).catch(() => {})
+}
+
 const dir = mkdtempSync(path.join(os.tmpdir(), "beezy-demo-"))
 const ext = path.join(dir, "extension")
 cpSync(path.resolve(import.meta.dirname, ".."), ext, { recursive: true, filter: (p) => !p.includes(`${path.sep}test`) })
@@ -122,6 +153,18 @@ try {
   await worker.evaluate(() => chrome.storage.local.set({ everyTabTip: false }))
   const page = await context.newPage()
   await page.goto(`${base}/login`)
+  // Beezy in the side panel, on the session the bar's questions go to.
+  panel = await context.newPage()
+  await panel.setViewportSize({ width: 420, height: 640 })
+  for (let i = 0; ; i++) {
+    try { await panel.goto(`http://localhost:${PANEL_PORT}/`); break } catch (e) { if (i > 60) throw e; await sleep(500) }
+  }
+  await panel.waitForFunction(() => "beezyDemo" in window)
+  await panel.evaluate(() => window.beezyDemo.session("Checkout button colour", "demo-checkout", "shop"))
+  await panel.evaluate(() => { location.hash = "#s=pi%3Ademo-checkout" })
+  await panel.addStyleTag({ content: ".bg-amber-100.border-b { display: none !important }" })
+  await sleep(1500)
+
   await page.goto(siteUrl)
   await page.bringToFront()
 
@@ -157,9 +200,10 @@ try {
   const t0 = Date.now()
   const recorder = (async () => {
     while (recording) {
-      const file = `${String(frames.length).padStart(4, "0")}.png`
-      await page.screenshot({ path: path.join(out, file) })
-      frames.push({ file, at: Date.now() - t0 })
+      const n = String(frames.length).padStart(4, "0")
+      const file = `${n}.png`, side = `${n}-panel.png`
+      await Promise.all([page.screenshot({ path: path.join(out, file) }), panel.screenshot({ path: path.join(out, side) })])
+      frames.push({ file, panel: side, at: Date.now() - t0 })
     }
   })()
 
@@ -221,6 +265,8 @@ try {
   console.log(`${frames.length} frames in ${out}; asked:`, asked?.text)
 } finally {
   await context.close()
+  if (process.platform === "win32") spawn("taskkill", ["/PID", String(vite.pid), "/T", "/F"], { stdio: "ignore" })
+  else vite.kill()
   beezy.close()
   site.close()
 }

@@ -14,6 +14,13 @@ images, durations = [], []
 for i, frame in enumerate(frames):
     end = frames[i + 1]["at"] if i + 1 < len(frames) else frame["at"] + 2500
     image = Image.open(src / frame["file"]).convert("RGB")
+    if frame.get("panel"):
+        # Beezy's side panel to the right of the page, as the browser shows it.
+        side = Image.open(src / frame["panel"]).convert("RGB")
+        both = Image.new("RGB", (image.width + 1 + side.width, max(image.height, side.height)), "#d4d4d4")
+        both.paste(image, (0, 0))
+        both.paste(side, (image.width + 1, 0))
+        image = both
     # Identical frames merge into one longer frame.
     if images and image.tobytes() == images[-1].tobytes():
         durations[-1] += end - frame["at"]

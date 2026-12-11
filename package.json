@@ -17,6 +17,6 @@
     "test:extension": "node extension/scripts/build.mjs --check && npm run build:extension --prefix web && node extension/test/e2e.mjs"
   },
   "engines": {
-    "node": ">=22.19.0"
+    "node": ">=22.24.0 <23 || >=24.24.0 <25 || >=26.15.0"
   }
 }

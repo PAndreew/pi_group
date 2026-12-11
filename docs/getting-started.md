@@ -17,7 +17,7 @@ Run Beezy on your computer or Raspberry Pi, then use it from a browser or phone.
 
 ## Install
 
-You need **Node.js 22.19+**, npm and Git on Linux or macOS. A model-provider login or API key is needed to use the agent; provider charges are separate.
+You need **Node.js 24.24+** (or 22.24+ / 26.15+; earlier releases have known security vulnerabilities), npm and Git on Linux or macOS. A model-provider login or API key is needed to use the agent; provider charges are separate.
 
 One command installs **Beezy `beezy-v0.1.0` + pi `0.85.1`**, using Beezy’s dependency lockfiles:
 

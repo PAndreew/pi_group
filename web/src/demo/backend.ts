@@ -35,6 +35,8 @@ const watches = [{ id: 'w1', label: 'Nightly build', host: 'build-box', kind: 'r
 const browserUrl = 'http://localhost:5173/'
 const browserTitle = 'Weekend planner (demo)'
 let browserOpen = true
+/** Sessions driven by a recording script: no demo watches or git status. */
+const scripted = new Set<string>()
 let serial = 10
 function createSession(name: string, path = folder, id = `demo-${++serial}`, config = model) {
   const key = `pi:${id}`
@@ -125,7 +127,8 @@ async function handle(url: URL, method: string, body: Record<string, any>): Prom
     if (action === 'tools') return json(tools)
     if (action === 'mcp') return json({ servers: [], live: true })
     if (action === 'browser') return json(browserStatus())
-    if (action === 'watches') return json({ watches })
+    if (action === 'watches') return json({ watches: scripted.has(id) ? [] : watches })
+    if (action === 'git' && scripted.has(id)) return json({ git: null })
     if (action === 'git') return json({ git: { branch: 'feature/voting', detached: false, files: 3, upstream: 'origin/feature/voting', ahead: 2, behind: 1, fetchedAt: now, changes: [{ path: `${folder}/planner.ts`, status: 'M' }, { path: `${folder}/README.md`, status: 'M' }, { path: `${folder}/package.json`, status: 'A' }] } })
     if (action === 'interactions') return json({ interactions: [] })
     if (!action && method === 'GET') return json({ session })
@@ -196,7 +199,7 @@ async function handle(url: URL, method: string, body: Record<string, any>): Prom
     if (id === 'missing') return json({ missing: (body.paths || []).filter((p: string) => !entries.some(e => e.path === p)) })
     if (id === 'text' && method === 'PUT' && entries.some(e => e.path === body.path)) { files.set(body.path.slice(folder.length + 1), body.content); return json({ path: body.path, size: body.content.length, mtime: Date.now() }) }
   }
-  if (area === 'monitor') return json({ at, system: { hostname: 'fictional-beezy', platform: 'linux', uptimeSec: 18320, cpus: 4, cpuPercent: 18, loadAvg: [0.72, 0.6, 0.34], memTotal: 8e9, memAvailable: 6.8e9, disk: { free: 61.6e9, total: 64e9 }, processInfo: true }, server: { pid: 42, uptimeSec: 5120, rssBytes: 128e6, heapUsedBytes: 54e6, cpuPercent: 2.8, eventLoopLagMs: 1.2, node: '22.19.0' }, storage: { piSessions: { bytes: 82000, files: all.length }, durable: { bytes: 0, files: 0 } }, sessions: all.map(s => ({ key: s.key, name: s.name, harness: s.harness, path: s.path, running: s.running, viewers: 1, lastActivity: at, messages: s.messageCount, model: model.id, pinned: s.pinned })) })
+  if (area === 'monitor') return json({ at, system: { hostname: 'fictional-beezy', platform: 'linux', uptimeSec: 18320, cpus: 4, cpuPercent: 18, loadAvg: [0.72, 0.6, 0.34], memTotal: 8e9, memAvailable: 6.8e9, disk: { free: 61.6e9, total: 64e9 }, processInfo: true }, server: { pid: 42, uptimeSec: 5120, rssBytes: 128e6, heapUsedBytes: 54e6, cpuPercent: 2.8, eventLoopLagMs: 1.2, node: '24.24.0' }, storage: { piSessions: { bytes: 82000, files: all.length }, durable: { bytes: 0, files: 0 } }, sessions: all.map(s => ({ key: s.key, name: s.name, harness: s.harness, path: s.path, running: s.running, viewers: 1, lastActivity: at, messages: s.messageCount, model: model.id, pinned: s.pinned })) })
   if (area === 'usage') {
     const count = Math.min(90, Math.max(1, Number(q.get('days')) || 7))
     const days = Array.from({ length: count }, (_, i) => ({ ...totals, input: totals.input + (i % 5) * 2600, date: new Date(now - (count - 1 - i) * 86400000).toISOString().slice(0, 10) }))
@@ -302,4 +305,16 @@ export function installDemoBackend() {
   }
   window.EventSource = DemoEvents as unknown as typeof EventSource
   window.WebSocket = DemoSocket as unknown as typeof WebSocket
+  // For scripted recordings (extension/test/demo.mjs): a session whose events come from outside.
+  Object.assign(window, { beezyDemo: {
+    session(name: string, id: string, path = folder) { const key = (sessions.get(`pi:${id}`) ?? createSession(name, path, id)).key; scripted.add(key); return key },
+    event(key: string, event: { type: string; message?: AgentMessage; partial?: any; status?: object }) {
+      const state = states.get(key), session = sessions.get(key)
+      if (!state || !session) return
+      if (event.type === "message" && event.message) { state.messages.push(event.message.role === "user" ? { author: alice, ...event.message } as AgentMessage : event.message); session.messageCount = state.messages.length }
+      if (event.type === "partial") state.partial = event.partial
+      if (event.type === "status") { Object.assign(state, event.status); session.running = state.running; return snapshot(key) }
+      emit(key, event)
+    },
+  } })
 }

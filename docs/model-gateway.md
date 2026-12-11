@@ -4,7 +4,7 @@ The standalone gateway forwards model requests, including streaming tool calls, 
 
 ## Run locally
 
-Requires Node.js 22.19+. From the repository root:
+Requires Node.js 24.24+ (or 22.24+ / 26.15+). From the repository root:
 
 ```sh
 (umask 077; mkdir -p ~/.beezy-gateway; set -C; openssl rand -hex 32 > ~/.beezy-gateway/admin.token)

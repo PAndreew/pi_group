@@ -5,9 +5,10 @@ BEEZY_VERSION=beezy-v0.1.0
 PI_VERSION=1.5.2
 INSTALL_DIR="${BEEZY_INSTALL_DIR:-$HOME/.local/share/beezy}"
 for command in node npm git; do
-  command -v "$command" >/dev/null || { echo "Required: $command (Node.js >=22.19)." >&2; exit 1; }
+  command -v "$command" >/dev/null || { echo "Required: $command (Node.js 24.24+, 22.24+ or 26.15+)." >&2; exit 1; }
 done
-node -e 'const [a,b]=process.versions.node.split(".").map(Number); if(a<22 || (a===22 && b<19)) process.exit(1)' || { echo 'Node.js >=22.19 required.' >&2; exit 1; }
+# The December 2026 security releases: older versions of each line have known vulnerabilities; 23 and 25 are end-of-life.
+node -e 'const [a,b]=process.versions.node.split(".").map(Number); const min={22:24,24:24}[a]; if(!(a>=26 ? a>26 || b>=15 : min !== undefined && b>=min)) process.exit(1)' || { echo "Node.js 24.24+ (or 22.24+ / 26.15+) required; found $(node -v)." >&2; exit 1; }
 if [[ -e "$INSTALL_DIR" ]]; then
   echo "Refusing to overwrite $INSTALL_DIR. Set BEEZY_INSTALL_DIR to a new directory." >&2
   exit 1

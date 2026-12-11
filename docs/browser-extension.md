@@ -73,6 +73,6 @@ A conversation is a session named `🧭 <title of the page it started on>`. It i
 - opening the side panel;
 - folding the bar, restoring it after a reload, and the bar on every page.
 
-The README demo GIF comes from `node extension/test/demo.mjs <frames-dir>` (a scripted pick, question, streamed answer and minimise against a stand-in Beezy), then `python extension/test/make-gif.py <frames-dir> docs/screenshots/extension-demo.gif` (needs Pillow).
+The README demo GIF comes from `node extension/test/demo.mjs <frames-dir>` (a scripted pick, question, streamed answer and minimise against a stand-in Beezy, with the web app's demo build beside it as the side panel, fed the same events through `window.beezyDemo`), then `python extension/test/make-gif.py <frames-dir> docs/screenshots/extension-demo.gif` (needs Pillow).
 
 `server/src/extension.test.ts` covers the endpoint and the prompt format. `web/test/extension-replies.test.mjs` covers how the bar reads a session.

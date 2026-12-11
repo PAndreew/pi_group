@@ -1,4 +1,4 @@
-FROM node:24-bookworm-slim AS build
+FROM node:24.24.0-bookworm-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY server/package*.json server/
@@ -8,7 +8,7 @@ COPY server/ server/
 COPY web/ web/
 RUN npm run build --prefix server && npm run build --prefix web && npm prune --omit=dev --prefix server
 
-FROM node:24-bookworm-slim
+FROM node:24.24.0-bookworm-slim
 ARG INSTALL_PI=1
 ARG INSTALL_CLAUDE=1
 ARG PACK_OFFICE=1
