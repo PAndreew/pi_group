@@ -58,13 +58,7 @@ switch (command) {
 		for (const f of result.failed) console.error(`  failed ${f.key}: ${f.error}`);
 		break;
 	}
-	case "rotate-server-key": {
-		const { rotateServerKey } = await import("./federation/identity.js");
-		const key = rotateServerKey();
-		console.log(`rotated server key: ${key.kid}`);
-		break;
-	}
 	default:
-		fail("commands: list | add <user> <pass> [--admin] | passwd <user> <pass> | remove <user> | ledger-import [--dry-run] | rotate-server-key");
+		fail("commands: list | add <user> <pass> [--admin] | passwd <user> <pass> | remove <user> | ledger-import [--dry-run]");
 }
 saveNow();

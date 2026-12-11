@@ -28,8 +28,8 @@ export interface Agent {
 	defaultModel?: ModelRef;
 	thinkingLevel?: string;
 	requestableModels: ModelRef[];
-	delegation: { acceptsTasks: boolean; maxCostPerTaskUsd?: number; inboundRemoteTasks?: boolean; sandboxLocalTasks?: boolean };
-	visibility: "private" | "tenant" | "federated";
+	delegation: { acceptsTasks: boolean; maxCostPerTaskUsd?: number };
+	visibility: "private" | "tenant";
 	createdAt: string;
 	updatedAt: string;
 	archived?: boolean;
@@ -123,6 +123,8 @@ function checkModels(agent: Pick<Agent, "models" | "defaultModel" | "requestable
 /** Idempotent migration: every local user gets Agent1 from their session defaults; sessions are tagged. */
 export function ensureAgents(): void {
 	let changed = false;
+	// "federated" visibility belonged to federation (now on its own branch): such agents stay visible in the tenant.
+	for (const agent of store.data.agents) if ((agent.visibility as string) === "federated") { agent.visibility = "tenant"; changed = true; }
 	for (const user of store.data.users) {
 		if (user.origin === "remote") continue;
 		for (const tenant of store.data.tenants) {
@@ -177,7 +179,7 @@ export function publicAgent(agent: Agent, modelNames?: Map<string, ModelInfo>): 
 }
 
 const modelRefSchema = z.object({ provider: z.string().min(1).max(120), id: z.string().min(1).max(200) });
-const delegationSchema = z.object({ acceptsTasks: z.boolean(), maxCostPerTaskUsd: z.number().min(0).max(10_000).optional(), inboundRemoteTasks: z.boolean().optional(), sandboxLocalTasks: z.boolean().optional() }).passthrough();
+const delegationSchema = z.object({ acceptsTasks: z.boolean(), maxCostPerTaskUsd: z.number().min(0).max(10_000).optional() }).passthrough();
 
 /** Agent routes (P5), mounted under /api. */
 export function agentRoutes(adapters: { id: string; listModels(profile?: string, userId?: string): Promise<ModelInfo[]> }[]): Router {
@@ -199,7 +201,7 @@ export function agentRoutes(adapters: { id: string; listModels(profile?: string,
 			thinkingLevel: z.string().max(40).optional(), avatar: z.string().max(200_000).optional(),
 			requestableModels: z.array(modelRefSchema).max(100).default([]),
 			delegation: delegationSchema.default({ acceptsTasks: false }),
-			visibility: z.enum(["private", "tenant", "federated"]).default("tenant"),
+			visibility: z.enum(["private", "tenant"]).default("tenant"),
 		}).parse(req.body);
 		checkNickname(req.user!.id, tenantId(), body.nickname);
 		checkModels(body);
@@ -216,13 +218,12 @@ export function agentRoutes(adapters: { id: string; listModels(profile?: string,
 			authProfile: z.string().max(200).optional(), models: z.union([z.literal("all"), z.array(modelRefSchema).max(100)]).optional(),
 			defaultModel: modelRefSchema.optional(), thinkingLevel: z.string().max(40).optional(),
 			requestableModels: z.array(modelRefSchema).max(100).optional(), delegation: delegationSchema.optional(),
-			visibility: z.enum(["private", "tenant", "federated"]).optional(), archived: z.boolean().optional(),
+			visibility: z.enum(["private", "tenant"]).optional(), archived: z.boolean().optional(),
 		}).parse(req.body);
 		if (body.nickname) checkNickname(agent.ownerId, agent.tenantId, body.nickname, agent.id);
 		const merged = { ...agent, ...body, delegation: body.delegation ?? agent.delegation };
 		checkModels(merged);
 		Object.assign(agent, body, { updatedAt: new Date().toISOString() });
-		// Federated agents offering remote requests need gateway-capable requestable models (P11 hygiene): warn only.
 		saveNow();
 		res.json({ agent });
 	});

@@ -1,4 +1,3 @@
-import { config } from "../config.js";
 import { canonicalJson, sha256Hex } from "./canonical.js";
 import { ledgerDb, transaction } from "./db.js";
 import { newId } from "./ids.js";
@@ -24,7 +23,7 @@ export function eventHash(e: Omit<LedgerEvent, "hash" | "sig" | "kid">): string 
 
 /** Local origin label for new events. */
 export function localOrigin(): string {
-	return config.federationOn ? config.domain : "local";
+	return "local";
 }
 
 function rowToConversation(r: Row): Conversation {
@@ -78,13 +77,6 @@ export function serverOfPrincipal(principal: string): string | undefined {
 	if (principal.startsWith("@")) return principal.slice(principal.lastIndexOf("@") + 1) || undefined;
 	const at = principal.lastIndexOf("@");
 	return at > 0 ? principal.slice(at + 1) : undefined;
-}
-
-/** Member servers of a federated conversation (distinct, excluding its host). */
-export function memberServers(conversationId: string): string[] {
-	const rows = ledgerDb().prepare("SELECT DISTINCT server FROM room_members WHERE conversation_id = ? AND removed = 0").all(conversationId) as Row[];
-	const conv = getConversation(conversationId);
-	return rows.map((r) => String(r.server)).filter((s) => s && s !== conv?.host && s !== "local");
 }
 
 /** Create a conversation and append its conversation.created event, in one transaction. Idempotent by nativeKey. */
@@ -150,12 +142,6 @@ export function activeLeaf(conversationId: string): string | undefined {
 export function appendEvents(conversationId: string, drafts: EventDraft[]): LedgerEvent[] {
 	const conv = getConversation(conversationId);
 	if (!conv) throw new Error(`Unknown conversation ${conversationId}`);
-	if (conv.federated && conv.host && conv.host !== "local" && conv.host !== localOrigin()) {
-		throw new Error("Replica conversations are read-only locally; submit through the host");
-	}
-	if (conv.host !== "local" && config.federationOn && conv.host !== config.domain) {
-		throw new Error("Replica conversations are read-only locally; submit through the host");
-	}
 	return transaction(() => appendEventsInternal(conversationId, drafts));
 }
 
@@ -178,39 +164,11 @@ function appendEventsInternal(conversationId: string, drafts: EventDraft[], fixe
 			prevHash: conv.headHash, hash: "", dedupe: draft.dedupe,
 		};
 		e.hash = eventHash(e);
-		// Sign federated/local events when federation is on (lazy require to avoid a cycle at import time).
-		if (config.federationOn && e.origin === config.domain) signEvent(e);
 		insertEventRow(e);
 		if (e.type === "member.add" || e.type === "member.remove") projectMemberEvent(e);
-		enqueueOutbox(e);
 		out.push(e);
 	}
 	return out;
-}
-
-let signer: ((hash: string) => { sig: string; kid: string }) | undefined;
-
-/** Register the event signer (federation identity) once at startup. */
-export function registerEventSigner(fn: ((hash: string) => { sig: string; kid: string }) | undefined): void {
-	signer = fn;
-}
-
-function signEvent(e: LedgerEvent): void {
-	if (!signer) return;
-	try {
-		const signed = signer(e.hash);
-		e.sig = signed.sig;
-		e.kid = signed.kid;
-	} catch (error) { console.error("ledger: event signing failed:", (error as Error).message); }
-}
-
-/** Enqueue outbox rows for a federated host conversation. */
-function enqueueOutbox(e: LedgerEvent): void {
-	const conv = getConversation(e.conversationId);
-	if (!conv?.federated) return;
-	for (const peer of memberServers(e.conversationId)) {
-		ledgerDb().prepare("INSERT OR IGNORE INTO outbox (peer, conversation_id, seq, attempts, next_at) VALUES (?, ?, ?, 0, ?)").run(peer, e.conversationId, e.seq, Date.now());
-	}
 }
 
 /** Append one event. */
@@ -283,50 +241,4 @@ export function getCursor(conversationId: string, principal: Principal): number 
 /** Delete a conversation and (by cascade) its events and cursors. */
 export function deleteConversation(id: string): void {
 	try { ledgerDb().prepare("DELETE FROM conversations WHERE id = ?").run(id); } catch { /* not created yet */ }
-}
-
-/** Mark a conversation federated (host side) or replica (host set by caller). */
-export function setFederated(conversationId: string, federated: boolean): void {
-	ledgerDb().prepare("UPDATE conversations SET federated = ? WHERE id = ?").run(federated ? 1 : 0, conversationId);
-}
-
-/** Insert an event exactly as received from its host (replication). Returns false when it is a duplicate. */
-export function insertReplicatedEvent(e: LedgerEvent): boolean {
-	return transaction(() => {
-		const db = ledgerDb();
-		if (db.prepare("SELECT event_id FROM inbox_seen WHERE event_id = ?").get(e.id)) return false;
-		let conv = getConversation(e.conversationId);
-		if (!conv) {
-			const created = createdBodyOf(e);
-			db.prepare(`INSERT INTO conversations (id, tenant_id, project_id, kind, harness, native_key, owner_id, host, created_at, head_seq, head_hash, federated)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1)`)
-				.run(e.conversationId, created?.tenantId ?? "work", created?.projectId ?? null, created?.kind ?? "chat", created?.harness ?? null, created?.nativeKey ?? null, created?.ownerId ?? null, e.origin, e.createdAt, genesisHash(e.conversationId));
-			conv = getConversation(e.conversationId)!;
-		}
-		if (e.seq !== conv.headSeq + 1) throw new Error(`gap: expected seq ${conv.headSeq + 1}, got ${e.seq}`);
-		if (e.prevHash !== conv.headHash) throw new Error("prevHash mismatch");
-		if (e.type !== "omitted" && eventHash(e) !== e.hash) throw new Error("hash mismatch");
-		insertEventRow(e);
-		if (e.type === "member.add" || e.type === "member.remove") projectMemberEvent(e);
-		db.prepare("INSERT OR IGNORE INTO inbox_seen (event_id, received_at) VALUES (?, ?)").run(e.id, new Date().toISOString());
-		return true;
-	});
-}
-
-function createdBodyOf(e: LedgerEvent): { kind?: ConversationKind; harness?: string; nativeKey?: string; tenantId?: string; projectId?: string; ownerId?: string } | undefined {
-	if (e.type !== "conversation.created") return undefined;
-	const b = e.body as { kind?: ConversationKind; harness?: string; nativeKey?: string };
-	return { kind: b.kind, harness: b.harness, nativeKey: b.nativeKey };
-}
-
-/** Wire form of an event plus its conversation's federated id. */
-export function federatedId(conversationId: string): string {
-	const conv = getConversation(conversationId);
-	return conv && conv.host !== "local" ? `${conversationId}@${conv.host}` : conversationId;
-}
-
-/** Parse a federated id "<id>@<host>" (or a plain id) into its parts. */
-export function parseFederatedId(fid: string): { id: string; host?: string } {
-	const at = fid.lastIndexOf("@");
-	return at > 0 ? { id: fid.slice(0, at), host: fid.slice(at + 1) } : { id: fid };
 }

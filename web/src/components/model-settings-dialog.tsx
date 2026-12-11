@@ -6,8 +6,7 @@ import { PiProfileSettings } from "@/components/pi-profile-settings"
 import { ProjectMemorySettings } from "@/components/project-memory-settings"
 import { AgentsSettings } from "@/components/agents-settings"
 import { TasksSettings } from "@/components/tasks-settings"
-import { FederationSettings } from "@/components/federation-settings"
-import { Bot, Globe, Inbox } from "lucide-react"
+import { Bot, Inbox } from "lucide-react"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Section } from "@/components/ui/section"
 
@@ -35,9 +34,6 @@ export function ModelSettingsDialog({ open, onOpenChange }: { open: boolean; onO
           </Section>
           <Section title={tr("ui.tasks-title")} hint={tr("ui.tasks-hint")} icon={<Inbox />}>
             <TasksSettings />
-          </Section>
-          <Section title={tr("ui.federation-title")} hint={tr("ui.federation-hint")} icon={<Globe />}>
-            <FederationSettings />
           </Section>
           <ProjectMemorySettings />
         </div>

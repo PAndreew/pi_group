@@ -91,9 +91,3 @@ export function projectMeta(conversationId: string): { title?: string; model?: {
 	return out;
 }
 
-/** Latest agent.card events per agent id in a conversation (projected presence). */
-export function agentCards(conversationId: string): Map<string, Extract<LedgerEvent<"agent.card">, { type: "agent.card" }>> {
-	const out = new Map<string, Extract<LedgerEvent<"agent.card">, { type: "agent.card" }>>();
-	for (const e of allEvents(conversationId)) if (e.type === "agent.card") out.set((e.body as { agentId: string }).agentId, e as never);
-	return out;
-}

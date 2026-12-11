@@ -16,7 +16,7 @@ export interface User {
 	id: string;
 	username: string;
 	passwordHash: string;
-	/** Shadow users stand for people on another server (P7); they can never log in. */
+	/** Shadow users stood for people on another server (federation branch); they can never log in. */
 	origin?: "local" | "remote";
 	homeServer?: string;
 	remoteName?: string;
@@ -127,16 +127,11 @@ interface Data {
 	moveRequests: MoveRequest[];
 	/** Named agents per person (P5); type-only import avoids a cycle. */
 	agents: import("./agents.js").Agent[];
-	/** Delegation tasks (P6/P11). */
+	/** Delegation tasks (P6). */
 	tasks: import("./tasks.js").Task[];
-	/** Federated peers (P7). */
-	peers: import("./federation/peers.js").Peer[];
-	federationInbox?: import("./federation/routes.js").PendingInvite[];
-	/** Standing grants (P12). */
-	grants: import("./tasks.js").Grant[];
 }
 
-let data: Data = { tenants: [], users: [], logins: [], sessions: {}, durableFolders: [], pushSubscriptions: [], interactions: [], jobs: [], watches: [], applets: [], appletRuns: [], projects: [], moveRequests: [], agents: [], tasks: [], peers: [], grants: [] };
+let data: Data = { tenants: [], users: [], logins: [], sessions: {}, durableFolders: [], pushSubscriptions: [], interactions: [], jobs: [], watches: [], applets: [], appletRuns: [], projects: [], moveRequests: [], agents: [], tasks: [] };
 let saveTimer: NodeJS.Timeout | undefined;
 
 export function loadStore() {
@@ -151,8 +146,8 @@ export function loadStore() {
 	for (const applet of data.applets) applet.tenantId ??= "work";
 	data.agents ??= [];
 	data.tasks ??= [];
-	data.peers ??= [];
-	data.grants ??= [];
+	// Federation (peers, invitations, standing grants) lives on the federation branch; drop its leftovers.
+	for (const key of ["peers", "federationInbox", "grants"]) delete (data as unknown as Record<string, unknown>)[key];
 }
 
 function flush() {

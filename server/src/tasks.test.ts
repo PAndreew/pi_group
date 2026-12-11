@@ -45,7 +45,7 @@ let runListener: ((key: string, outcome: never) => void) | undefined;
 let usageCost = 0;
 let sessionSeq = 0;
 
-const { registerTaskDeps, createTask, sweepTasks, findGrant, taskById, mountTasks } = await import("./tasks.js");
+const { registerTaskDeps, createTask, sweepTasks, taskById, mountTasks } = await import("./tasks.js");
 
 registerTaskDeps({
 	createSession: async (user, input) => {
@@ -172,23 +172,3 @@ test("owner-review holds the result until release (with edited text)", async () 
 	}
 });
 
-test("standing grant auto-approves a matching task, mismatches fall back to submitted", async () => {
-	store.data.grants.push({
-		id: "grt_test", tenantId: "work", ownerId: joe.id, agentId: joeAgent.id, grantee: `usr:${alice.id}`,
-		models: [{ provider: "openai", id: "gpt-req" }], capabilities: ["read-inputs", "write-artifacts"],
-		maxCostPerTaskUsd: 5, maxCostPerDayUsd: 100, returnPolicy: "auto", createdAt: new Date().toISOString(),
-	});
-	saveNow();
-	const grant = findGrant({ ownerPrincipal: `usr:${joe.id}`, agentId: joeAgent.id, grantee: `usr:${alice.id}`, model: { provider: "openai", id: "gpt-req" }, capabilities: ["read-inputs"], maxCostUsd: 1 });
-	assert.ok(grant);
-	const task = await createTask({ room, requester: alice, agentId: joeAgent.id, instruction: "grant me", model: { provider: "openai", id: "gpt-req" } });
-	assert.equal(task.grant, "grt_test");
-	assert.equal(task.status, "working");
-	assert.equal(task.initiator, `usr:${joe.id}`);
-	// Revoke: the next matching request waits for approval again.
-	store.data.grants[0].revokedAt = new Date().toISOString();
-	saveNow();
-	const task2 = await createTask({ room, requester: alice, agentId: joeAgent.id, instruction: "needs approval", model: { provider: "openai", id: "gpt-req" } });
-	assert.equal(task2.status, "submitted");
-	assert.equal(task2.grant, undefined);
-});

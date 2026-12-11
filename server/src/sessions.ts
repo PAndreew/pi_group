@@ -17,7 +17,6 @@ import { mountJobs } from "./jobs.js";
 import { mountWatches } from "./watches.js";
 import { mountApplets } from "./applets.js";
 import { checkProject, mountProjects, projectIdOf } from "./projects.js";
-import { sharedSession } from "./federation/session-history.js";
 import { isConsolidating, mountMemory, projectMemory } from "./memory.js";
 import { mountLinks } from "./links.js";
 import { mountExtension } from "./extension.js";
@@ -41,7 +40,6 @@ import { checkParity } from "./ledger/parity.js";
 import { conversationMessages, syncSession, syncSessionEdit, syncSessionMeta } from "./ledger/sync.js";
 import { appendCheckpoint, mountSnapshots, snapshot, snapshotWorthy } from "./snapshots.js";
 import { answerTaskProposal, localUserId, mountTasks, registerTaskDeps } from "./tasks.js";
-import { containerArgs, issueRunToken, sandboxRuntime } from "./sandbox/container.js";
 import { currentTenant, inTenant, tenantId } from "./tenant-context.js";
 
 export type EffectiveAccess = "admin" | "owner" | Access;
@@ -351,7 +349,7 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 	/** Start a session for `user` in `cwd` with their saved defaults unless overridden. */
 	const createSession = async (
 		user: User,
-		input: { harness: string; cwd: string; name?: string; model?: { provider: string; id: string }; thinkingLevel?: string; visibility?: SessionMeta["visibility"]; shares?: SessionMeta["shares"]; projectId?: string; agentId?: string; sandboxCommand?: { command: string; args: string[] } },
+		input: { harness: string; cwd: string; name?: string; model?: { provider: string; id: string }; thinkingLevel?: string; visibility?: SessionMeta["visibility"]; shares?: SessionMeta["shares"]; projectId?: string; agentId?: string },
 	) => {
 		if (!isTenantMember(user.id)) throw new HttpError(403, "Tenant unavailable");
 		// Named agents (P5): the agent decides harness/profile/defaults; only your own agents.
@@ -381,7 +379,6 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 		const live = await withNewSessionOwner(user.id, tenantId(), () => adapter.create(input.cwd, {
 			ownerId: user.id,
 			...(profile && !explicit ? {} : creationOptions(input, user.sessionDefaults)), name: input.name, authProfile: profile,
-			sandboxCommand: input.sandboxCommand,
 		}));
 		const meta = store.upsertSession({
 			key: `${adapter.id}:${live.id}`,
@@ -912,22 +909,12 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 	});
 
 	router.get("/sessions/:key", async (req, res) => {
-		const shared = sharedSession(String(req.params.key), req.user!);
-		if (shared) return void res.json({ session: await shared.summary() });
 		const { meta } = load(req);
 		res.json({ session: summary(meta, req.user!) });
 	});
 
 	/** Server-sent events: full state first, then incremental updates. Viewing never starts a process. */
 	router.get("/sessions/:key/events", async (req, res) => {
-		const shared = sharedSession(String(req.params.key), req.user!);
-		if (shared) {
-			const { messages, name } = await shared.history();
-			if (res.destroyed) return;
-			openStream(req, res, () => {});
-			send(res, { type: "state", state: { messages, name, live: false, running: false, partial: null, toolOutputs: {}, runningTools: [], queue: { steering: [], followUp: [] }, dialogs: [] } satisfies SessionState });
-			return;
-		}
 		const { key, meta, adapter } = load(req);
 		openStream(req, res, () => hub.remove(key, res));
 		// ?passive=1: the extension's chat bar, which must not keep the session from being deleted.
@@ -1292,25 +1279,6 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 		promptChatForAgent: (chatId, user, text) => chats.promptAgent(chatId, user, text),
 		broadcastSession: (key, event) => hub.broadcast(key, event as never),
 		accessOf: (user, meta) => accessOf(user, meta),
-		runSandboxed: async (task, agent, workDir) => {
-			const runtime = await sandboxRuntime();
-			if (!runtime) throw new HttpError(503, "sandbox unavailable");
-			const ownerId = localUserId(task.target.ownerId);
-			const owner = ownerId ? store.userById(ownerId) : undefined;
-			if (!owner) throw new HttpError(500, "Task owner not found");
-			const model = task.target.approvedModel ?? task.target.requestedModel ?? agent.defaultModel;
-			if (!model) throw new HttpError(400, "No model selected for the sandboxed run");
-			const token = await issueRunToken({ tenantId: task.tenantId, ownerId: owner.id, provider: model.provider, model: model.id });
-			if (!token) throw new HttpError(503, "sandbox unavailable: the model gateway did not issue a run token (is BEEZY_GATEWAY_URL configured?)");
-			const withWeb = (task.approvedCapabilities ?? task.capabilities).includes("web");
-			const allowShell = (task.approvedCapabilities ?? task.capabilities).includes("shell");
-			const meta = await createSession(owner, {
-				harness: "pi", cwd: workDir, model, thinkingLevel: agent.thinkingLevel, visibility: "private",
-				name: `Task from ${task.requester}`, agentId: agent.id,
-				sandboxCommand: { command: runtime, args: containerArgs(runtime, task, { workDir, gatewayUrl: config.sandboxGatewayUrl, runToken: token.token, withWeb, allowShell }) },
-			});
-			return meta.key;
-		},
 	});
 	mountTasks(router);
 	router.post("/task-proposals/:id/answer", requireAuth, async (req, res) => {

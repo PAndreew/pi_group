@@ -11,7 +11,6 @@ import { HttpError, resolveSafe } from "./files.js";
 import type { AgentMessage, ModelInfo, PromptInput } from "./harness/types.js";
 import { type DigestSource, digestMessages, fitSources } from "./memory-digest.js";
 import { formatTopic, legacyFile, legacyMaster, MAX_TOPICS, OVERVIEW_MAX, overviewFile, readOverview, readTopics, renderIndex, SLUG, TOPIC_MAX, topicsDir, topicToolText, writeAtomic, writeIndex } from "./memory-topics.js";
-import { appendSharedOverview, appendSharedTopic } from "./federation/memory-artifacts.js";
 import { platform } from "./ports/index.js";
 import { canAccessProject, contextPolicyOf, projectContextPolicy, projectIdOf, tenantProjects, type Project } from "./projects.js";
 import { bridgeCredentialValid } from "./interactions.js";
@@ -140,13 +139,7 @@ export function projectMemoryUpdate(meta: SessionMeta | undefined, change: Memor
  if (meta?.memoryPrivate) throw new HttpError(400, "This session is private: it can read project memory but not change it.");
  const project = sessionProject(meta);
  if (!project) throw new HttpError(400, "Project memory is not available in this session.");
- if (project.federation?.role === "replica") throw new HttpError(400, `Memory of this project is kept by ${project.federation.host}`);
  const text = applyUpdate(project, change);
- try {
-   if (change.action === "write" && change.topic) appendSharedTopic(project, change.topic.trim().toLowerCase());
-   if (change.action === "delete" && change.topic) appendSharedTopic(project, change.topic.trim().toLowerCase());
-   if (change.action === "overview") appendSharedOverview(project);
- } catch { /* federation memory replication is best effort */ }
  if (change.action === "write" || change.action === "overview") rmSync(legacyFile(project.cwd), { force: true });
  return text;
 }
@@ -325,7 +318,6 @@ export function mountMemory(router: Router, deps: MemoryDeps) {
  /** Every few minutes: projects whose last sync is an hour old catch up on what was said since. */
  const due = async () => {
   for (const p of store.data.tenants.flatMap(t => tenantProjects(t.id))) {
-   if (p.federation?.role === "replica") continue; // replicas do not consolidate; the host keeps shared memory
    if (Date.now() - lastSync(p) >= SYNC_EVERY_MS) await sync(p);
   }
  };

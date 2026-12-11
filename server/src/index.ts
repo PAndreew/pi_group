@@ -31,9 +31,6 @@ import { loadStore, saveNow, store } from "./store.js";
 import { tenantRoutes } from "./tenants.js";
 import { usageRoutes } from "./usage.js";
 import { agentRoutes, ensureAgents } from "./agents.js";
-import { loadServerKeys } from "./federation/identity.js";
-import { startFederationWorkers } from "./federation/outbox.js";
-import { fedRouter, federationApiRoutes, mountWellKnown } from "./federation/routes.js";
 import { vaultRoutes } from "./vault.js";
 import { lithosCompletion } from "./lithos-vault.js";
 
@@ -41,7 +38,6 @@ loadStore();
 expireInteractions();
 ensureAgents();
 ensureAdmin();
-if (config.federationOn) loadServerKeys();
 
 const adapters: HarnessAdapter[] = config.piEnabled ? [new PiRpcAdapter(), new PiDurableAdapter((key) => contextPolicyOf(store.session(key)), (key, args) => projectMemoryTool(store.session(key), args), watchTool, (key, args) => { try { return projectMemoryUpdate(store.session(key), memoryUpdateSchema.parse(args)); } catch (error) { return `Not changed: ${(error as Error).message}`; } })] : [];
 
@@ -57,14 +53,6 @@ app.use((_req, res, next) => {
 	res.setHeader("Referrer-Policy", "same-origin");
 	next();
 });
-mountWellKnown(app);
-if (config.federationOn) {
-	// Server-to-server federation routes: raw JSON bodies (verified after signature checks), before login auth.
-	app.use("/fed/v1", express.raw({ type: "application/json", limit: "8mb" }), (req, _res, next) => {
-		(req as unknown as { rawBody: string }).rawBody = Buffer.isBuffer(req.body) ? req.body.toString("utf8") : typeof req.body === "string" ? req.body : "";
-		next();
-	}, fedRouter());
-}
 app.use(express.json({ limit: "60mb" }));
 // Readiness is independent of login and is only available over loopback.
 app.get("/healthz", (req, res) => {
@@ -90,7 +78,6 @@ api.use(monitorRoutes(adapters));
 api.use(usageRoutes(adapters));
 api.use(browserRoutes());
 api.use(agentRoutes(adapters));
-api.use(federationApiRoutes());
 api.use(sessionRoutes(adapters));
 api.use((_req, res) => void res.status(404).json({ error: "Not found" }));
 app.use("/api", api);
@@ -134,7 +121,6 @@ const server = app.listen(config.port, config.host, () => {
 	console.log(`  data dir:   ${config.dataDir}`);
 	console.log(`  pi:         ${config.piBin} (sessions in ${config.piSessionsDir})`);
 });
-if (config.federationOn) startFederationWorkers();
 attachTerminal(server);
 attachBrowser(server);
 server.on("upgrade", (req, socket) => {

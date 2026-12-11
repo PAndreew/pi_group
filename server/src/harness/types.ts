@@ -180,8 +180,6 @@ export interface UsageRecord {
 export interface CreateOptions {
 	ownerId?: string;
 	authProfile?: string;
-	/** Run the harness process through this command instead (P10 sandbox: the container runtime). */
-	sandboxCommand?: { command: string; args: string[] };
 	model?: { provider: string; id: string };
 	thinkingLevel?: string;
 	name?: string;

@@ -84,15 +84,14 @@ class RpcProcess {
 	onRecord: (record: RpcRecord) => void = () => {};
 	onExit: (code: number | null) => void = () => {};
 
-	constructor(args: string[], cwd: string, readonly sessionKey?: string, readonly authProfile?: string, spawner?: (command: string, argv: string[], opts: { cwd: string; env: Record<string, string | undefined>; shell?: boolean }) => SandboxProcess) {
+	constructor(args: string[], cwd: string, readonly sessionKey?: string, readonly authProfile?: string) {
 		const extension = (name: string) => ["--extension", path.resolve(import.meta.dirname, "..", "..", "extensions", name)];
-		// Sandboxed processes (P10) run in a container without the server's extension files.
-		if (sessionKey && !spawner) args = [...args, ...extension("request-user-input.mjs"), ...extension("file-links.mjs"), ...extension("rich-blocks.mjs"), ...extension("app-guide.mjs"), ...extension("scheduled-jobs.mjs"), ...extension("process-watch.mjs"), ...extension("applets.mjs"), ...extension("vault.mjs"), ...extension("browser.mjs"), ...extension("context-policy.mjs"), ...extension("project-memory.mjs"), ...extension("delegate-task.mjs")];
+		if (sessionKey) args = [...args, ...extension("request-user-input.mjs"), ...extension("file-links.mjs"), ...extension("rich-blocks.mjs"), ...extension("app-guide.mjs"), ...extension("scheduled-jobs.mjs"), ...extension("process-watch.mjs"), ...extension("applets.mjs"), ...extension("vault.mjs"), ...extension("browser.mjs"), ...extension("context-policy.mjs"), ...extension("project-memory.mjs"), ...extension("delegate-task.mjs")];
 		const { command, argv, shell } = piCommand(args);
 		const base = agentEnvironment();
 		delete base.BEEZY_GATEWAY_TOKEN_FILE;
-		const env = { ...(authProfile ? piProfileEnvironment(base, authProfile) : base), PI_SKIP_VERSION_CHECK: "1", ...(sessionKey && !spawner ? interactionEnvironment(sessionKey) : {}) };
-		this.child = spawner ? spawner(command, argv, { cwd, env, shell }) : platform().sandbox.spawn(command, argv, {
+		const env = { ...(authProfile ? piProfileEnvironment(base, authProfile) : base), PI_SKIP_VERSION_CHECK: "1", ...(sessionKey ? interactionEnvironment(sessionKey) : {}) };
+		this.child = platform().sandbox.spawn(command, argv, {
 			cwd,
 			env,
 			shell,
@@ -716,8 +715,7 @@ export class PiRpcAdapter implements HarnessAdapter {
 		const args = ["--mode", "rpc", "--session-id", id];
 		if (options.authProfile) args.push("--session-dir", sessionDirFor(cwd));
 		if (options.name) args.push("--name", options.name);
-		const spawner = options.sandboxCommand ? (command: string, argv: string[], opts: { cwd: string; env: Record<string, string | undefined>; shell?: boolean }) => platform().sandbox.spawn(options.sandboxCommand!.command, options.sandboxCommand!.args, opts) : undefined;
-		const session = new PiLiveSession(id, cwd, new RpcProcess(args, cwd, `pi:${id}`, options.authProfile, spawner));
+		const session = new PiLiveSession(id, cwd, new RpcProcess(args, cwd, `pi:${id}`, options.authProfile));
 		await session.start([]);
 		this.track(session);
 		if (options.model) await session.setModel(options.model.provider, options.model.id);

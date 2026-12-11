@@ -14,8 +14,3 @@ export function setLiveRedactor(next: Redactor | undefined) {
 export function redactLive(sessionKey: string | undefined, text: string): Promise<string> {
 	return sessionKey && redactor && text ? redactor(sessionKey, text) : Promise.resolve(text);
 }
-
-/** Redact stored text with the same vault redactor (P8 egress); `scope` is a tenant or session key. */
-export async function redactStored(scope: string, text: string): Promise<string> {
-	return redactor && text ? redactor(scope, text) : text;
-}

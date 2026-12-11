@@ -18,8 +18,7 @@ In a chat, type `@` and pick an agent, or type `@Agent1` yourself:
 - Picking a specific model after the agent asks for that model for this turn only.
 - Legacy `@pi` still works and means your default agent.
 - Mentioning **someone else's** agent does not run it — it offers to send a task request instead
-  (see below). In a shared room on another server, your own agent still runs on your server with
-  the room as context (see [federation.md](federation.md)).
+  (see below).
 
 Two people may both have an `Agent1`; the picker shows `Agent1 (joe)` when names collide, and the
 unambiguous form is `@joe/Agent1`.
@@ -39,14 +38,12 @@ cost tracking between people — an approved run is a gift.
 
 Owners control this in Settings → Agents (`Accept task requests`, optional per-task cost cap) and
 in **Settings → Requests**, where incoming requests arrive with Run / Run-with-another-model /
-Decline, and where standing grants ("allow similar requests from this person, within these
-limits") can be created and revoked.
+Decline.
 
 Your own agents may *propose* tasks to other people through their `delegate_task` tool. Whether
 they may do so without asking you first is your setting (off by default; proposals then wait for
 your Send / Don't send). Agent-proposed follow-up tasks are still approved by the target's owner
 every time, within a chain-depth limit.
 
-On the same server, delegated runs use the owner's normal tools (see the trust boundary in
-[tenants.md](tenants.md)); across servers they run in the container
-[sandbox](sandbox.md).
+Delegated runs use the owner's normal tools (see the trust boundary in
+[tenants.md](tenants.md)).

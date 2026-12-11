@@ -1,5 +1,5 @@
 import { useLocale } from "@/lib/i18n"
-import { Check, Folder, FolderKanban, Inbox, Link2, Loader2, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react"
+import { Check, Folder, FolderKanban, Link2, Loader2, Pencil, Plus, Search, Trash2, Users, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
@@ -7,8 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { InviteRemoteMember, ProjectInvitesDialog } from "@/components/project-federation"
-import { api, type FederationInvite, type Project } from "@/lib/api"
+import { api, type Project } from "@/lib/api"
 import { useProjects } from "@/lib/projects"
 import { cn } from "@/lib/utils"
 
@@ -171,7 +170,6 @@ function ShareProjectDialog({ project, onClose }: { project: Project; onClose: (
         </label>)}
       </div>
       <DialogFooter><Button disabled={busy} onClick={() => void save()}>{tr("ui.save-sharing-2bc976")}</Button></DialogFooter>
-      {project.canInviteRemote && <InviteRemoteMember projectId={project.id} />}
     </DialogContent>
   </Dialog>
 }
@@ -186,8 +184,6 @@ export function ProjectSwitcher({ className, onSelect, onSearch }: { className?:
   const [editing, setEditing] = useState<Project>()
   const [creating, setCreating] = useState(false)
   const [sharing, setSharing] = useState<Project>()
-  const [invites, setInvites] = useState<FederationInvite[]>([])
-  const [invitesOpen, setInvitesOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<Project>()
   // Opening the search must not hand focus back to the trigger, or the empty search would close on blur.
   const searching = useRef(false)
@@ -209,7 +205,7 @@ export function ProjectSwitcher({ className, onSelect, onSearch }: { className?:
 
   return (
     <nav className={cn("flex min-w-0 items-center gap-0.5", className)} aria-label={tr("ui.projects-53e890")}>
-      <DropdownMenu onOpenChange={open => { if (open) void api.federationInvites().then(({ invites }) => setInvites(invites ?? []), () => setInvites([])) }}>
+      <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button variant="ghost" size="sm" className="min-w-0 max-w-full text-sm font-normal [&_svg]:size-4" aria-label={`Switch project: ${active?.name ?? "Projects"}`} title={tr("ui.switch-project-6bb114")}>
             <FolderKanban className="shrink-0" />
@@ -228,7 +224,6 @@ export function ProjectSwitcher({ className, onSelect, onSearch }: { className?:
           }}
         >
           <div className="shrink-0">
-            {invites.length > 0 && <DropdownMenuItem onSelect={() => setInvitesOpen(true)}><Inbox /> {tr("project.remoteInvites")} ({invites.length})</DropdownMenuItem>}
             {active && (onSearch || active.canManage) && (
               <DropdownMenuLabel className="truncate text-xs font-normal text-muted-foreground">{active.name} · /{active.folder}</DropdownMenuLabel>
             )}
@@ -272,15 +267,6 @@ export function ProjectSwitcher({ className, onSelect, onSearch }: { className?:
         </DropdownMenuContent>
       </DropdownMenu>
       {sharing && <ShareProjectDialog project={sharing} onClose={() => setSharing(undefined)} />}
-      {invitesOpen && <ProjectInvitesDialog invites={invites} onClose={() => setInvitesOpen(false)} onResolved={(id, projectId) => {
-        setInvites(current => current.filter(invite => invite.id !== id))
-        if (projectId) {
-          reload()
-          setActive(projectId)
-          setInvitesOpen(false)
-          onSelect?.()
-        }
-      }} />}
       <ProjectDialog open={creating} onOpenChange={setCreating} />
       <ProjectDialog project={editing} open={Boolean(editing)} onOpenChange={(open) => !open && setEditing(undefined)} />
       <Dialog open={Boolean(confirmDelete)} onOpenChange={(open) => !open && setConfirmDelete(undefined)}>

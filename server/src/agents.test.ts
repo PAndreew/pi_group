@@ -12,8 +12,7 @@ process.env.FS_ROOT = dir;
 
 const { loadStore, saveNow, store } = await import("./store.js");
 const { agentById, agentsOf, createAgentRecord, defaultAgentOf, ensureAgents, resolveAgentModel, validNickname } = await import("./agents.js");
-const { authenticate, authRoutes, createUser, hashPassword } = await import("./auth.js");
-const { ensureShadowUser } = await import("./federation/users.js");
+const { authenticate, authRoutes, createUser } = await import("./auth.js");
 
 after(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -64,11 +63,7 @@ test("resolveAgentModel enforces the agent's model list; 'all' accepts any avail
 	assert.deepEqual(resolveAgentModel(agent, { provider: "anthropic", id: "claude-y" }, [{ provider: "anthropic", id: "claude-y", name: "Claude Y" }]), { provider: "anthropic", id: "claude-y" });
 });
 
-test("shadow users cannot log in; nickname uniqueness is enforced by the API", async () => {
-	ensureShadowUser("eve", "b.org");
-	const shadow = store.data.users.find((u) => u.origin === "remote")!;
-	shadow.passwordHash = hashPassword("eve-password-1");
-	saveNow();
+test("nickname uniqueness is enforced by the API", async () => {
 	const { agentRoutes } = await import("./agents.js");
 	const app = express();
 	app.use(express.json(), authenticate, authRoutes(), agentRoutes([]));
@@ -77,8 +72,6 @@ test("shadow users cannot log in; nickname uniqueness is enforced by the API", a
 	const address = server.address() as { port: number };
 	const base = `http://127.0.0.1:${address.port}`;
 	try {
-		const shadowLogin = await fetch(`${base}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "eve@b.org", password: "eve-password-1" }) });
-		assert.equal(shadowLogin.status, 401);
 		// Anna logs in and tries a duplicate nickname (case-insensitive).
 		const login = await fetch(`${base}/auth/login`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "anna", password: "anna-password" }) });
 		assert.equal(login.status, 200);

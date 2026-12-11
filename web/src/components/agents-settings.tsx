@@ -43,7 +43,6 @@ export function AgentsSettings() {
             <select className="rounded border bg-background p-1" value={agent.visibility} disabled={busy} onChange={(e) => void act(() => api.updateAgent(agent.id, { visibility: e.target.value }))}>
               <option value="private">{tr("ui.agents-vis-private")}</option>
               <option value="tenant">{tr("ui.agents-vis-tenant")}</option>
-              <option value="federated">{tr("ui.agents-vis-federated")}</option>
             </select>
           </label>
           <p className="text-xs text-muted-foreground">{tr("ui.agents-requestable-note")}</p>

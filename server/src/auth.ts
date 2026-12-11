@@ -152,7 +152,7 @@ export function authRoutes(): Router {
 			return void res.status(429).json({ error: "Too many attempts, try again later" });
 		}
 		const user = store.userByName(body.data.username);
-		// Shadow users (P7) stand for people on other servers and can never log in here.
+		// Shadow users (left over from federation, now on its own branch) can never log in here.
 		if (user?.origin === "remote") return void res.status(401).json({ error: "Invalid username or password" });
 		if (!user || !verifyPassword(body.data.password, user.passwordHash)) {
 			failures.set(key, { count: (failure?.count ?? 0) + 1, until: Date.now() + 15 * 60_000 });

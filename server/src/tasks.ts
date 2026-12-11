@@ -20,7 +20,7 @@ import type { RunOutcome } from "./sessions.js";
 import type { PromptInput, UsageRecord } from "./harness/types.js";
 
 /*
- * Delegation tasks (P6, extended by P11/P12): asking someone else's agent for work. The target
+ * Delegation tasks (P6): asking someone else's agent for work. The target
  * owner approves and thereby becomes the initiator of record; the run happens on their tokens.
  */
 
@@ -32,7 +32,7 @@ export interface Task {
 	id: string;
 	tenantId: string;
 	room: { kind: "session" | "chat"; key: string };
-	/** Principal of the requester: "usr:<id>" locally, "@alice@a.org" remotely (P11). */
+	/** Principal of the requester: "usr:<id>". */
 	requester: string;
 	requestedByAgent?: string;
 	continueWith?: string;
@@ -54,30 +54,10 @@ export interface Task {
 	conversationId?: string;
 	result?: { text: string; artifacts: { name: string; blob: string; size: number; mime?: string }[] };
 	usage?: { cost: number; input: number; output: number };
-	grant?: string;
-	remote?: { server: string; remoteId?: string };
 	createdAt: string;
 	decidedAt?: string;
 	finishedAt?: string;
 	updatedAt: string;
-}
-
-/** A standing grant (P12): pre-approved requests from one grantee to one agent, within limits. */
-export interface Grant {
-	id: string;
-	tenantId: string;
-	ownerId: string;
-	agentId: string;
-	grantee: string;
-	projectId?: string;
-	models: ModelRef[];
-	capabilities: Capability[];
-	maxCostPerTaskUsd: number;
-	maxCostPerDayUsd: number;
-	returnPolicy: "auto" | "owner-review";
-	expiresAt?: string;
-	revokedAt?: string;
-	createdAt: string;
 }
 
 export const MAX_TASK_DEPTH = 3;
@@ -100,8 +80,6 @@ export interface TaskDeps {
 	promptChatForAgent: (chatId: string, user: User, text: string) => Promise<void>;
 	broadcastSession: (key: string, event: unknown) => void;
 	accessOf: (user: User, meta: SessionMeta) => string | undefined;
-	/** Sandboxed run starter (P10); when set and required, runs go through it. */
-	runSandboxed?: (task: Task, agent: Agent, workDir: string) => Promise<string>;
 }
 
 let deps: TaskDeps | undefined;
@@ -135,21 +113,19 @@ export function taskById(id: string): Task | undefined {
 export function principalName(principal: string): string {
 	const id = localUserId(principal);
 	if (id) return store.userById(id)?.username ?? "someone";
-	if (principal.startsWith("@")) return principal.slice(1);
 	return principal;
 }
 
-function setStatus(task: Task, status: TaskStatus, opts: { reason?: string; by: string; approvedModel?: ModelRef; approvedBudget?: Task["budget"]; approvedCapabilities?: Capability[]; grant?: string } = { by: "srv" }): void {
+function setStatus(task: Task, status: TaskStatus, opts: { reason?: string; by: string; approvedModel?: ModelRef; approvedBudget?: Task["budget"]; approvedCapabilities?: Capability[] } = { by: "srv" }): void {
 	task.status = status;
 	if (opts.reason !== undefined) task.statusReason = opts.reason;
 	task.updatedAt = new Date().toISOString();
-	if (opts.grant) task.grant = opts.grant;
 	save();
 	if (task.conversationId) {
 		try {
 			appendEvent(task.conversationId, {
 				type: "task.state", author: opts.by,
-				body: { status, reason: opts.reason, by: opts.by, approvedModel: opts.approvedModel, approvedBudget: opts.approvedBudget, approvedCapabilities: opts.approvedCapabilities, grant: opts.grant },
+				body: { status, reason: opts.reason, by: opts.by, approvedModel: opts.approvedModel, approvedBudget: opts.approvedBudget, approvedCapabilities: opts.approvedCapabilities },
 			});
 		} catch (error) { console.error("task ledger:", (error as Error).message); }
 	}
@@ -228,24 +204,7 @@ function copyInputs(paths: string[], tenant: string): Task["inputs"] {
 	return out;
 }
 
-/** Whether a grant covers a would-be task (P12). */
-export function findGrant(input: { ownerPrincipal: string; agentId: string; grantee: string; projectId?: string; model?: ModelRef; capabilities: Capability[]; maxCostUsd?: number }): Grant | undefined {
-	const today = new Date().toDateString();
-	for (const grant of store.data.grants) {
-		if (grant.agentId !== input.agentId || grant.grantee !== input.grantee) continue;
-		if (grant.revokedAt || (grant.expiresAt && Date.parse(grant.expiresAt) < Date.now())) continue;
-		if (grant.projectId && input.projectId && grant.projectId !== input.projectId) continue;
-		if (input.model && !grant.models.some((m) => m.provider === input.model!.provider && m.id === input.model!.id)) continue;
-		if (!input.capabilities.every((c) => grant.capabilities.includes(c))) continue;
-		if (input.maxCostUsd !== undefined && input.maxCostUsd > grant.maxCostPerTaskUsd) continue;
-		const spentToday = store.data.tasks.filter((t) => t.grant === grant.id && new Date(t.createdAt).toDateString() === today && t.usage).reduce((sum, t) => sum + (t.usage?.cost ?? 0), 0);
-		if (spentToday >= grant.maxCostPerDayUsd) continue;
-		return grant;
-	}
-	return undefined;
-}
-
-/** Create a task (local requester). Remote creation goes through the fed handler with the same checks. */
+/** Create a task (local requester). */
 export async function createTask(input: {
 	room: Task["room"]; requester: User; agentId: string; model?: ModelRef; instruction: string;
 	inputs?: string[]; budget?: Task["budget"]; capabilities?: Capability[]; returnPolicy?: Task["returnPolicy"];
@@ -254,13 +213,7 @@ export async function createTask(input: {
 }): Promise<Task> {
 	const tenant = input.tenantId ?? tenantId();
 	const agent = agentById(input.agentId);
-	if (!agent) {
-		// Remote agent (P11): known from an agent card in a federated room on this server.
-		const remote = await tryCreateRemoteTask(input, tenant);
-		if (remote) return remote;
-		throw new HttpError(404, "Agent not found");
-	}
-	if (agent.archived) throw new HttpError(404, "Agent not found");
+	if (!agent || agent.archived) throw new HttpError(404, "Agent not found");
 	if (agent.id === input.continueWithAgentId) { /* continuing with the target makes no sense but is harmless */ }
 	const requesterPrincipal = principalOf(input.requester.id);
 	if (agent.ownerId === input.requester.id) throw new HttpError(400, "That is your own agent; mention it directly instead");
@@ -295,7 +248,7 @@ export async function createTask(input: {
 		target: { ownerId: principalOf(agent.ownerId), agentId: agent.id, requestedModel: input.model },
 		instruction: input.instruction.slice(0, 20_000),
 		inputs: copyInputs(input.inputs ?? [], tenant),
-		budget, capabilities, returnPolicy: input.returnPolicy ?? agent.delegation.sandboxLocalTasks === undefined ? (input.returnPolicy ?? "auto") : (input.returnPolicy ?? "auto"),
+		budget, capabilities, returnPolicy: input.returnPolicy ?? "auto",
 		depth: input.depth ?? 0, parentTaskId: input.parentTaskId, status: "submitted", createdAt: now, updatedAt: now,
 	};
 	store.data.tasks.push(task);
@@ -307,95 +260,6 @@ export async function createTask(input: {
 	saveNow();
 	setStatus(task, "submitted", { by: requesterPrincipal });
 	notifyUser(task.target.ownerId, { type: "task", taskId: task.id, tenantId: tenant, title: `${input.requester.username} asks ${agent.nickname}: ${task.instruction.slice(0, 80)}` });
-
-	// Standing grant auto-approval (P12).
-	const grant = findGrant({ ownerPrincipal: task.target.ownerId, agentId: agent.id, grantee: requesterPrincipal, projectId: input.projectId, model: input.model, capabilities, maxCostUsd: budget.maxCostUsd });
-	if (grant) {
-		task.grant = grant.id;
-		await approveTask(task, { by: principalOf(agent.ownerId), model: input.model, budget, capabilities, returnPolicy: grant.returnPolicy, grantId: grant.id });
-		notifyUser(task.target.ownerId, { type: "task", taskId: task.id, title: `Agent1 started a task for ${input.requester.username} under your grant` });
-	}
-	return task;
-}
-
-/** Find a remote agent card for an agent id in this tenant's federated conversations. */
-async function findRemoteAgentCard(agentId: string, tenant: string): Promise<{ card: { agentId: string; owner: string; nickname: string; provider: string; requestableModels: { provider: string; id: string; name: string }[]; acceptsTasks: boolean }; conversationId: string } | undefined> {
-	const { listConversations } = await import("./ledger/ledger.js");
-	const { agentCards } = await import("./ledger/projection.js");
-	for (const conv of listConversations({ tenantId: tenant })) {
-		if (!conv.federated) continue;
-		const cards = agentCards(conv.id);
-		const hit = cards.get(agentId);
-		if (hit) return { card: hit.body as never, conversationId: conv.id };
-	}
-	return undefined;
-}
-
-/** Create the local mirror of a cross-server task and send it to the target server (P11). */
-async function tryCreateRemoteTask(input: Parameters<typeof createTask>[0], tenant: string): Promise<Task | undefined> {
-	const at = input.agentId.lastIndexOf("@");
-	const agentId = at > 0 ? input.agentId.slice(0, at) : input.agentId;
-	const found = await findRemoteAgentCard(agentId, tenant);
-	if (!found) return undefined;
-	const { card } = found;
-	const server = card.owner.startsWith("@") ? card.owner.slice(card.owner.lastIndexOf("@") + 1) : at > 0 ? input.agentId.slice(at + 1) : undefined;
-	if (!server) return undefined;
-	if (!card.acceptsTasks) throw new HttpError(403, `${card.nickname} is not accepting task requests`);
-	if (input.model && !card.requestableModels.some((m) => m.provider === input.model!.provider && m.id === input.model!.id)) {
-		throw new HttpError(409, `Model ${input.model.id} is not offered for requests to ${card.nickname}`);
-	}
-	if (!input.model && !card.requestableModels.length) throw new HttpError(409, `${card.nickname} hasn't offered any models for requests`);
-	if ((input.depth ?? 0) > MAX_TASK_DEPTH) throw new HttpError(409, "Task chain is too deep");
-	checkRoomWrite(input.room, input.requester);
-	const requester = principalOf(input.requester.id);
-	if (openTasks((t) => t.room.kind === input.room.kind && t.room.key === input.room.key) >= MAX_OPEN_PER_ROOM) throw new HttpError(409, "Too many open tasks in this room");
-	if (input.continueWithAgentId) {
-		const cont = agentById(input.continueWithAgentId);
-		if (!cont || cont.ownerId !== input.requester.id) throw new HttpError(400, "Continue-with must be one of your own agents");
-	}
-	const inputs = copyInputs(input.inputs ?? [], tenant);
-	const now = new Date().toISOString();
-	const roomConv = input.room.kind === "chat" ? conversationByNativeKey(`chat:${input.room.key}`) : conversationByNativeKey(input.room.key);
-	const task: Task = {
-		id: newId("tsk"), tenantId: tenant, room: input.room, requester,
-		requestedByAgent: input.requestedByAgent, continueWith: input.continueWithAgentId,
-		target: { ownerId: card.owner, agentId: card.agentId, requestedModel: input.model },
-		instruction: input.instruction.slice(0, 20_000),
-		inputs,
-		budget: input.budget ?? { maxCostUsd: 1, deadline: new Date(Date.now() + 24 * 3600_000).toISOString() },
-		capabilities: input.capabilities?.length ? input.capabilities : (["read-inputs", "write-artifacts"] as Capability[]),
-		returnPolicy: input.returnPolicy ?? "auto", depth: input.depth ?? 0, parentTaskId: input.parentTaskId,
-		status: "submitted", remote: { server, remoteId: "" }, createdAt: now, updatedAt: now,
-	};
-	task.remote!.remoteId = task.id;
-	store.data.tasks.push(task);
-	const conv = createConversation({ kind: "task", tenantId: tenant, nativeKey: `task:${task.id}`, ownerId: undefined, author: requester, title: `Task to ${card.nickname}@${server}` });
-	task.conversationId = conv.id;
-	saveNow();
-	setStatus(task, "submitted", { by: requester });
-	const { fedFetch } = await import("./federation/client.js");
-	const { enqueueFedCall } = await import("./federation/outbox.js");
-	const payload = {
-		id: task.id, room: { conversation: roomConv ? `${roomConv.id}@${roomConv.host}` : "" },
-		requester, requestedByAgent: input.requestedByAgent, continueWith: input.continueWithAgentId,
-		target: { owner: card.owner, agentId: card.agentId, requestedModel: input.model },
-		instruction: task.instruction,
-		inputs: inputs.map((i) => ({ name: i.name, sha256: i.blob, size: i.size, mime: i.mime })),
-		budget: task.budget, capabilities: task.capabilities, returnPolicy: task.returnPolicy,
-		depth: task.depth, parentTaskId: input.parentTaskId,
-	};
-	try {
-		const res = await fedFetch(server, "/tasks", { method: "POST", body: payload });
-		if (res.status >= 400) {
-			const reason = ((res.json as { error?: string })?.error) ?? `target answered ${res.status}`;
-			setStatus(task, "rejected", { reason, by: "srv" });
-			task.finishedAt = new Date().toISOString();
-			saveNow();
-		}
-	} catch {
-		// Retry through the fed_calls queue; the target dedupes by task id.
-		enqueueFedCall(server, "/tasks", payload);
-	}
 	return task;
 }
 
@@ -435,7 +299,7 @@ export function continuePrompt(task: Task, resultText: string, artifactPaths: st
 	].join("\n");
 }
 
-async function approveTask(task: Task, opts: { by: string; model?: ModelRef; budget?: Task["budget"]; capabilities?: Capability[]; returnPolicy?: Task["returnPolicy"]; grantId?: string }): Promise<void> {
+async function approveTask(task: Task, opts: { by: string; model?: ModelRef; budget?: Task["budget"]; capabilities?: Capability[]; returnPolicy?: Task["returnPolicy"] }): Promise<void> {
 	const agent = agentById(task.target.agentId)!;
 	task.target.approvedModel = opts.model ?? task.target.requestedModel;
 	task.approvedBudget = { ...task.budget, ...opts.budget };
@@ -443,7 +307,7 @@ async function approveTask(task: Task, opts: { by: string; model?: ModelRef; bud
 	if (opts.returnPolicy) task.returnPolicy = opts.returnPolicy;
 	task.initiator = task.target.ownerId;
 	task.decidedAt = new Date().toISOString();
-	setStatus(task, "working", { by: opts.by, approvedModel: task.target.approvedModel, approvedBudget: task.approvedBudget, approvedCapabilities: task.approvedCapabilities, grant: opts.grantId });
+	setStatus(task, "working", { by: opts.by, approvedModel: task.target.approvedModel, approvedBudget: task.approvedBudget, approvedCapabilities: task.approvedCapabilities });
 	notifyUser(task.requester, { type: "task", taskId: task.id, tenantId: task.tenantId, title: `${principalName(task.target.ownerId)} approved your task` });
 	await startRun(task, agent);
 }
@@ -464,33 +328,17 @@ async function startRun(task: Task, agent: Agent): Promise<void> {
 	mkdirSync(path.join(workDir, "inputs"), { recursive: true });
 	mkdirSync(path.join(workDir, "out"), { recursive: true });
 	for (const input of task.inputs) {
-		let bytes = getBlob(input.blob);
-		if (!bytes && task.remote) {
-			// Cross-server task inputs are fetched only now, after the owner's approval (P11).
-			try {
-				const { fetchPeerBlob } = await import("./federation/outbox.js");
-				bytes = await fetchPeerBlob(task.remote.server, input.blob);
-				putBlob(bytes);
-			} catch (error) { console.error("task input fetch:", (error as Error).message); }
-		}
+		const bytes = getBlob(input.blob);
 		if (bytes) writeFileSync(path.join(workDir, "inputs", sanitizeName(input.name)), bytes);
 	}
 	writeFileSync(path.join(workDir, "README-task.md"), `# Task ${task.id}\n\n${task.instruction}\n`);
 
-	const runSandboxed = d.runSandboxed;
-	const sandboxed = Boolean((agent.delegation.sandboxLocalTasks || task.remote) && runSandboxed);
-	let meta: SessionMeta;
-	if (sandboxed && runSandboxed) {
-		const sessionKey = await runSandboxed(task, agent, workDir);
-		meta = store.session(sessionKey) ?? (() => { throw new HttpError(500, "Sandboxed run did not create a session"); })();
-	} else {
-		meta = await d.createSession(owner, {
-			harness: agent.harness, cwd: workDir, visibility: "private",
-			model: task.target.approvedModel ?? task.target.requestedModel ?? agent.defaultModel,
-			name: `Task from ${principalName(task.requester)}`,
-			thinkingLevel: agent.thinkingLevel,
-		});
-	}
+	const meta = await d.createSession(owner, {
+		harness: agent.harness, cwd: workDir, visibility: "private",
+		model: task.target.approvedModel ?? task.target.requestedModel ?? agent.defaultModel,
+		name: `Task from ${principalName(task.requester)}`,
+		thinkingLevel: agent.thinkingLevel,
+	});
 	store.upsertSession({ ...store.session(meta.key)!, agentId: agent.id, taskId: task.id });
 	task.sessionKey = meta.key;
 	saveNow();
@@ -605,12 +453,6 @@ export async function deliverTask(task: Task, editedText?: string): Promise<void
 			} catch (error) { console.error("task continue:", (error as Error).message); }
 		}
 	}
-	// Cross-server notification (P11): only the executing side sends the result; a requester-side
-	// mirror receiving /result must not bounce it back.
-	if (task.remote && !localUserId(task.requester)) {
-		const { enqueueFedCall } = await import("./federation/outbox.js");
-		enqueueFedCall(task.remote.server, `/tasks/${task.remote.remoteId ?? task.id}/result`, { text: task.result.text, artifacts: task.result.artifacts.map((a) => ({ name: a.name, sha256: a.blob, size: a.size, mime: a.mime })), usage: task.usage });
-	}
 }
 
 function copyArtifactsToRoom(task: Task): string[] {
@@ -674,8 +516,8 @@ async function abortTaskRun(task: Task, reason: string): Promise<void> {
 	failTask(task, reason);
 }
 
-/** Cancel an open task (requester or owner). With notifyRemote=false this is the receiving end of a peer cancel. */
-export async function cancelTask(task: Task, opts: { notifyRemote?: boolean } = {}): Promise<void> {
+/** Cancel an open task (requester or owner). */
+export async function cancelTask(task: Task): Promise<void> {
 	if (task.status === "working" && task.sessionKey && deps) {
 		const meta = store.session(task.sessionKey);
 		if (meta) await deps.abortSession(meta).catch(() => {});
@@ -684,10 +526,6 @@ export async function cancelTask(task: Task, opts: { notifyRemote?: boolean } = 
 	task.finishedAt = new Date().toISOString();
 	saveNow();
 	postTaskCard(task);
-	if (task.remote && opts.notifyRemote !== false && localUserId(task.requester)) {
-		const { enqueueFedCall } = await import("./federation/outbox.js");
-		enqueueFedCall(task.remote.server, `/tasks/${task.remote.remoteId ?? task.id}/cancel`, {});
-	}
 }
 
 const taskBudgetSchema = z.object({ maxCostUsd: z.number().min(0).optional(), maxTokens: z.number().int().min(0).optional(), deadline: z.string().optional() }).passthrough();
@@ -747,7 +585,6 @@ export function mountTasks(router: Router): void {
 			decision: z.enum(["run", "decline"]), model: modelRefSchema.optional(), budget: taskBudgetSchema.optional(),
 			capabilities: z.array(z.enum(["read-inputs", "write-artifacts", "web", "shell"])).optional(),
 			returnPolicy: z.enum(["auto", "owner-review"]).optional(), note: z.string().max(2000).optional(),
-			createGrant: z.boolean().optional(),
 		}).parse(req.body);
 		const agent = agentById(task.target.agentId)!;
 		if (body.decision === "decline") {
@@ -755,7 +592,6 @@ export function mountTasks(router: Router): void {
 			task.finishedAt = new Date().toISOString();
 			saveNow();
 			notifyUser(task.requester, { type: "task", taskId: task.id, title: `Task declined` });
-			if (task.remote) { const { enqueueFedCall } = await import("./federation/outbox.js"); enqueueFedCall(task.remote.server, `/tasks/${task.remote.remoteId ?? task.id}/state`, { status: "rejected", reason: task.statusReason }); }
 			return void res.json({ task });
 		}
 		if (body.model && agent.models !== "all" && !agent.models.some((m) => m.provider === body.model!.provider && m.id === body.model!.id)) throw new HttpError(400, "That model is not one of the agent's models");
@@ -765,7 +601,6 @@ export function mountTasks(router: Router): void {
 		}
 		if (body.capabilities && !body.capabilities.every((c) => task.capabilities.includes(c))) throw new HttpError(400, "Capabilities can only be narrowed");
 		await approveTask(task, { by: principalOf(req.user!.id), model: body.model, budget: body.budget, capabilities: body.capabilities, returnPolicy: body.returnPolicy });
-		if (body.createGrant) createGrantFromTask(task, req.user!.id);
 		res.json({ task });
 	});
 
@@ -806,35 +641,6 @@ export function mountTasks(router: Router): void {
 	};
 	router.get("/tasks/:id/inputs/:n", requireAuth, blobDownload("inputs"));
 	router.get("/tasks/:id/artifacts/:n", requireAuth, blobDownload("artifacts"));
-
-	// Standing grants (P12)
-	router.get("/grants", requireAuth, (req, res) => {
-		const mine = store.data.grants.filter((g) => g.ownerId === req.user!.id || g.grantee === principalOf(req.user!.id));
-		res.json({ grants: mine });
-	});
-	router.post("/grants", requireAuth, (req, res) => {
-		const body = z.object({
-			agentId: z.string().min(1), grantee: z.string().min(1), projectId: z.string().optional(),
-			models: z.array(modelRefSchema).min(1), capabilities: z.array(z.enum(["read-inputs", "write-artifacts", "web", "shell"])).default(["read-inputs", "write-artifacts"]),
-			maxCostPerTaskUsd: z.number().min(0), maxCostPerDayUsd: z.number().min(0),
-			returnPolicy: z.enum(["auto", "owner-review"]).default("auto"), expiresAt: z.string().optional(),
-		}).parse(req.body);
-		const agent = agentById(body.agentId);
-		if (!agent || agent.ownerId !== req.user!.id) throw new HttpError(404, "Agent not found");
-		const grant: Grant = { id: newId("grt"), tenantId: tenantId(), ownerId: req.user!.id, ...body, createdAt: new Date().toISOString() };
-		store.data.grants.push(grant);
-		saveNow();
-		announceGrant(grant, false).catch(() => {});
-		res.json({ grant });
-	});
-	router.post("/grants/:id/revoke", requireAuth, (req, res) => {
-		const grant = store.data.grants.find((g) => g.id === String(req.params.id) && g.ownerId === req.user!.id);
-		if (!grant) throw new HttpError(404, "Grant not found");
-		grant.revokedAt = new Date().toISOString();
-		saveNow();
-		announceGrant(grant, true).catch(() => {});
-		res.json({ grant });
-	});
 
 	// Agent bridge (delegate_task tool): credentialed by the session's bridge token, not a login.
 	router.post("/task-bridge/:key", async (req, res) => {
@@ -877,29 +683,6 @@ export function mountTasks(router: Router): void {
 
 function taskRoomChatOf(sessionKey: string): string | undefined {
 	return chatOfSession(sessionKey)?.id;
-}
-
-/** Create a grant from an approved task ("allow similar requests"). */
-export function createGrantFromTask(task: Task, ownerId: string): Grant {
-	const grant: Grant = {
-		id: newId("grt"), tenantId: task.tenantId, ownerId, agentId: task.target.agentId, grantee: task.requester,
-		models: task.target.approvedModel || task.target.requestedModel ? [task.target.approvedModel ?? task.target.requestedModel!] : [],
-		capabilities: task.approvedCapabilities ?? task.capabilities,
-		maxCostPerTaskUsd: task.budget.maxCostUsd ?? 1, maxCostPerDayUsd: (task.budget.maxCostUsd ?? 1) * 5,
-		returnPolicy: task.returnPolicy, createdAt: new Date().toISOString(),
-	};
-	store.data.grants.push(grant);
-	saveNow();
-	announceGrant(grant, false).catch(() => {});
-	return grant;
-}
-
-/** Tell a remote grantee's server about a grant (P12, best effort). */
-export async function announceGrant(grant: Grant, revoked: boolean): Promise<void> {
-	if (!grant.grantee.startsWith("@")) return;
-	const server = grant.grantee.slice(grant.grantee.lastIndexOf("@") + 1);
-	const { enqueueFedCall } = await import("./federation/outbox.js");
-	enqueueFedCall(server, revoked ? "/grants/revoke" : "/grants", { grantId: grant.id, agentId: grant.agentId, models: grant.models, capabilities: grant.capabilities, maxCostPerTaskUsd: grant.maxCostPerTaskUsd, maxCostPerDayUsd: grant.maxCostPerDayUsd, expiresAt: grant.expiresAt, revoked });
 }
 
 /** Resolve a delegate target by nickname or owner/nickname among agents visible in a tenant. */

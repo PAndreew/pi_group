@@ -26,23 +26,7 @@ import { projectSecretKeys } from "./vault.js";
  * are in waits until each of them approves. See docs/projects.md.
  */
 
-/** History a project owner grants a new member (P8). */
-export type HistoryChoice = "none" | { days: number } | "all";
-
-/** Federation state of a project (P8). */
-export interface ProjectFederation {
-	role: "host" | "replica";
-	host: string;
-	conversationId: string;
-	remoteMembers: { principal: string; server: string; access: "read" | "write"; history: HistoryChoice; addedAt: string }[];
-	settings: { agentsAllowed: boolean; shareToolOutput: boolean; defaultHistory: HistoryChoice; memoryIncludesRemote?: boolean; shareOverview?: boolean };
-}
-
 export interface Project {
-	federation?: ProjectFederation;
-	federationInvitations?: { id: string; member: string; access: "read" | "write"; history: HistoryChoice; inviter: string; accepted?: boolean }[];
-	/** Replica frozen because the host removed this server (P8). */
-	federationRemoved?: boolean;
 	tenantId?: string;
 	id: string;
 	name: string;
@@ -126,7 +110,7 @@ export const projectContextPolicy = (p: Project): ContextPolicy => ({ trimHours:
 
 /** Membership alone, without the tenant check. */
 export function isProjectMember(userId: string, project: Project) {
-	return Boolean(project.general) || project.createdBy === userId || (project.memberIds ? project.memberIds.includes(userId) : project.federation?.role !== "replica");
+	return Boolean(project.general) || project.createdBy === userId || (project.memberIds ? project.memberIds.includes(userId) : true);
 }
 
 export function canAccessProject(user: User, project: Project) {
@@ -166,7 +150,6 @@ export function mountProjects(router: Router, deps: ProjectDeps) {
 		links: (project.links ?? []).map(toRel),
 		general: Boolean(project.general),
 		canManage: !project.general && user.id === project.createdBy,
-		canInviteRemote: config.federationOn && !project.general && project.federation?.role !== "replica" && user.id === project.createdBy,
 		memberIds: project.memberIds ?? [],
 		openToTenant: !project.general && !project.memberIds,
 		createdAt: project.createdAt,
