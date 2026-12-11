@@ -16,6 +16,12 @@ export interface User {
 	id: string;
 	username: string;
 	passwordHash: string;
+	/** Shadow users stand for people on another server (P7); they can never log in. */
+	origin?: "local" | "remote";
+	homeServer?: string;
+	remoteName?: string;
+	/** Let this person's agents send task requests to other people's agents without asking first (P6). */
+	agentsMayProposeTasks?: boolean;
 	sessionDefaults?: SessionDefaults;
 	/** Reserved before dispatch; failed/unknown calls remain conservatively charged. */
 	avatar?: string;
@@ -69,6 +75,10 @@ export interface SessionMeta {
 	projectId?: string;
 	/** The applet whose run started this session; it is listed under the applet, not with the chats. */
 	applet?: string;
+	/** The named agent (P5) this session belongs to. */
+	agentId?: string;
+	/** The delegation task (P6) whose run this session is, when it is one. */
+	taskId?: string;
 	/** Messages to remove once the agent stops running; see sessions.ts. */
 	pendingDeletes?: PendingDelete[];
 }
@@ -115,9 +125,17 @@ interface Data {
 	appletRuns: AppletRun[];
 	projects: Project[];
 	moveRequests: MoveRequest[];
+	/** Named agents per person (P5); type-only import avoids a cycle. */
+	agents: import("./agents.js").Agent[];
+	/** Delegation tasks (P6/P11). */
+	tasks: import("./tasks.js").Task[];
+	/** Federated peers (P7). */
+	peers: import("./federation/peers.js").Peer[];
+	/** Standing grants (P12). */
+	grants: import("./tasks.js").Grant[];
 }
 
-let data: Data = { tenants: [], users: [], logins: [], sessions: {}, durableFolders: [], pushSubscriptions: [], interactions: [], jobs: [], watches: [], applets: [], appletRuns: [], projects: [], moveRequests: [] };
+let data: Data = { tenants: [], users: [], logins: [], sessions: {}, durableFolders: [], pushSubscriptions: [], interactions: [], jobs: [], watches: [], applets: [], appletRuns: [], projects: [], moveRequests: [], agents: [], tasks: [], peers: [], grants: [] };
 let saveTimer: NodeJS.Timeout | undefined;
 
 export function loadStore() {
@@ -130,6 +148,10 @@ export function loadStore() {
 	for (const meta of Object.values(data.sessions)) meta.tenantId ??= "work";
 	for (const job of data.jobs) job.tenantId ??= "work";
 	for (const applet of data.applets) applet.tenantId ??= "work";
+	data.agents ??= [];
+	data.tasks ??= [];
+	data.peers ??= [];
+	data.grants ??= [];
 }
 
 function flush() {

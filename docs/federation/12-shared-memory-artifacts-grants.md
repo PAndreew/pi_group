@@ -58,3 +58,13 @@ export interface Grant {
 
 - [ ] Long-running shared project: both sides' agents read the same shared memory; files shared via the library; a grant removes repeated approvals within limits.
 - [ ] `docs/federation.md` and `docs/project-memory.md` updated.
+
+## Implementation notes
+
+- Implemented: `shared` topic flag (frontmatter; host consolidation writes append
+  `memory.topic`/`memory.overview`), replica read-only copies with write refusal naming the host,
+  `memory.suggest` events as consolidation input, artifact publish/replace/unpublish projection
+  with peer size caps, and standing grants (`grt_…`) with per-task/per-day matching, auto-approve,
+  owner notification, revoke, and `POST /fed/v1/grants` announcement to the grantee's server.
+- Grant creation UI is the approval dialog's "Run it, and allow similar requests" action plus
+  Settings → Requests (revoke); announced remote grants are listed via `/api/federation/grants-announced`.

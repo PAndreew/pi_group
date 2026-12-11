@@ -72,3 +72,14 @@ Same as P6, plus: the remote server badge on requester/agent; the approval dialo
 - [ ] End-to-end across two servers in the UI, with the sandbox.
 - [ ] Target server never contacts the requester's blobs before approval.
 - [ ] `docs/federation.md` gets a "Requests to other people's agents" section: initiator of record, gifts (no cost tracking), sandbox, model rules.
+
+## Implementation notes
+
+- Implemented: task records authoritative on the target server, mirrors on the requester,
+  `POST /fed/v1/tasks` + `/state` + `/result` + `/cancel`, blob refs fetched only after approval,
+  signed delivery through the `fed_calls` queue with task-id idempotency, `task.card` room events
+  written by the target server, depth/limits enforced on both sides.
+- Requester-side creation detects remote agents from `agent.card` events in federated rooms
+  (`agt_…@domain` or the card's agent id) and sends the signed task; a 4xx from the target marks
+  the mirror rejected with the reason.
+- Continuation and artifact download happen on the requesting server from the `/result` payload.

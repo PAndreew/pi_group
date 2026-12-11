@@ -152,6 +152,8 @@ export function authRoutes(): Router {
 			return void res.status(429).json({ error: "Too many attempts, try again later" });
 		}
 		const user = store.userByName(body.data.username);
+		// Shadow users (P7) stand for people on other servers and can never log in here.
+		if (user?.origin === "remote") return void res.status(401).json({ error: "Invalid username or password" });
 		if (!user || !verifyPassword(body.data.password, user.passwordHash)) {
 			failures.set(key, { count: (failure?.count ?? 0) + 1, until: Date.now() + 15 * 60_000 });
 			return void res.status(401).json({ error: "Invalid username or password" });
@@ -208,6 +210,7 @@ export function authRoutes(): Router {
 	router.post("/auth/password", requireAuth, (req, res) => {
 		const body = z.object({ current: z.string(), next: z.string().min(8).max(256) }).safeParse(req.body);
 		if (!body.success) return void res.status(400).json({ error: "New password must be at least 8 characters" });
+		if (req.user!.origin === "remote") return void res.status(403).json({ error: "Remote people cannot change passwords here" });
 		const user = req.user!;
 		if (!verifyPassword(body.data.current, user.passwordHash)) return void res.status(400).json({ error: "Current password is wrong" });
 		user.passwordHash = hashPassword(body.data.next);

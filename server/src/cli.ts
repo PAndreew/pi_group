@@ -41,7 +41,30 @@ switch (command) {
 		console.log(`Removed ${user.username}`);
 		break;
 	}
+	case "ledger-import": {
+		const dryRun = process.argv.includes("--dry-run");
+		const { PiRpcAdapter } = await import("./harness/pi-rpc.js");
+		const { ClaudeCodeAdapter } = await import("./harness/claude-code.js");
+		const { claudeBinary } = await import("./claude-login.js");
+		const { PiDurableAdapter } = await import("./harness/pi-durable.js");
+		const { contextPolicyOf } = await import("./projects.js");
+		const { projectMemoryTool, projectMemoryUpdate, memoryUpdateSchema } = await import("./memory.js");
+		const { watchTool } = await import("./watches.js");
+		const { importAll } = await import("./ledger/import.js");
+		const adapters: import("./harness/types.js").HarnessAdapter[] = [new PiRpcAdapter(), new PiDurableAdapter((key) => contextPolicyOf(store.session(key)), (key, args) => projectMemoryTool(store.session(key), args), watchTool, (key, args) => { try { return projectMemoryUpdate(store.session(key), memoryUpdateSchema.parse(args)); } catch (e) { return `Not changed: ${(e as Error).message}`; } })];
+		if (claudeBinary) adapters.push(new ClaudeCodeAdapter());
+		const result = await importAll(adapters, { dryRun, log: (line) => console.log(line) });
+		console.log(`ledger import: ${result.sessions} sessions, ${result.chats} chats, ${result.skipped} skipped, ${result.failed.length} failed${dryRun ? " (dry run)" : ""}`);
+		for (const f of result.failed) console.error(`  failed ${f.key}: ${f.error}`);
+		break;
+	}
+	case "rotate-server-key": {
+		const { rotateServerKey } = await import("./federation/identity.js");
+		const key = rotateServerKey();
+		console.log(`rotated server key: ${key.kid}`);
+		break;
+	}
 	default:
-		fail("commands: list | add <user> <pass> [--admin] | passwd <user> <pass> | remove <user>");
+		fail("commands: list | add <user> <pass> [--admin] | passwd <user> <pass> | remove <user> | ledger-import [--dry-run] | rotate-server-key");
 }
 saveNow();

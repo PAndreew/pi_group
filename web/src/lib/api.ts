@@ -305,6 +305,7 @@ export type PiStatus = "working" | "done" | "error" | "aborted"
 
 /** A chat message in pi's message shape; pi's own carry a status while it works. */
 export interface ChatMessage {
+  agentId?: string
   id: number
   chatId: string
   message: AgentMessage
@@ -600,6 +601,63 @@ export interface BrowserStatus {
   title?: string
 }
 
+export interface ModelRef { provider: string; id: string }
+
+/** A named agent (server/src/agents.ts). */
+export interface Agent {
+  id: string; tenantId?: string; ownerId: string; nickname: string; avatar?: string; harness: string;
+  authProfile?: string; models: ModelRef[] | "all"; defaultModel?: ModelRef; thinkingLevel?: string;
+  requestableModels: ModelRef[]; delegation: { acceptsTasks: boolean; maxCostPerTaskUsd?: number; inboundRemoteTasks?: boolean; sandboxLocalTasks?: boolean };
+  visibility: "private" | "tenant" | "federated"; createdAt: string; updatedAt: string; archived?: boolean;
+}
+
+/** Another person's agent as other people may see it (never credentials). */
+export interface PublicAgent {
+  id: string; ownerId: string; ownerName: string; nickname: string; avatar?: string; harness: string;
+  visibility?: string; requestableModels: (ModelRef & { name: string; cost?: { input: number; output: number } })[];
+  acceptsTasks: boolean;
+}
+
+/** A delegation task (server/src/tasks.ts). */
+export interface Task {
+  id: string; tenantId: string; room: { kind: "session" | "chat"; key: string }; requester: string;
+  requestedByAgent?: string; continueWith?: string;
+  target: { ownerId: string; agentId: string; requestedModel?: ModelRef; approvedModel?: ModelRef };
+  instruction: string; inputs: { name: string; blob: string; size: number }[];
+  budget: { maxCostUsd?: number; maxTokens?: number; deadline?: string }; approvedBudget?: Task["budget"];
+  capabilities: string[]; approvedCapabilities?: string[]; returnPolicy: "auto" | "owner-review";
+  depth: number; status: string; statusReason?: string; initiator?: string; sessionKey?: string;
+  result?: { text: string; artifacts: { name: string; blob: string; size: number }[] };
+  usage?: { cost: number; input: number; output: number }; grant?: string; remote?: { server: string; remoteId?: string };
+  createdAt: string; updatedAt: string;
+}
+
+/** A standing grant (server/src/tasks.ts). */
+export interface Grant {
+  id: string; tenantId: string; ownerId: string; agentId: string; grantee: string; projectId?: string;
+  models: ModelRef[]; capabilities: string[]; maxCostPerTaskUsd: number; maxCostPerDayUsd: number;
+  returnPolicy: string; expiresAt?: string; revokedAt?: string; createdAt: string;
+}
+
+/** This server's federation identity (admin). */
+export interface FederationIdentity {
+  domain: string; publicUrl: string; enabled: boolean; wellKnown: string;
+  keys: { kid: string; fingerprint: string; createdAt: string; retiredAt?: string | null }[];
+}
+
+/** A federated peer server (admin). */
+export interface Peer {
+  domain: string; name?: string; status: string; tenants: string[];
+  policy: { inboundTasks: boolean; maxBlobMb: number; requestsPerMinute: number };
+  note?: string; lastSeenAt?: string; lastError?: string; createdAt: string; updatedAt: string;
+}
+
+/** A pending project invite on this server. */
+export interface FederationInvite { id: string; projectId: string; host: string; projectName: string; inviter: string; invitee: string; access: string; history: unknown; rooms: number }
+
+/** One workspace checkpoint (server/src/snapshots.ts). */
+export interface Checkpoint { seq: number; commit: string; phase: "before" | "after"; turnOf?: string; createdAt: string }
+
 const q = (params: Record<string, string>) => new URLSearchParams(params).toString()
 const enc = encodeURIComponent
 
@@ -713,7 +771,26 @@ export const api = {
   /** Messages after `after`, plus the current state of `check` (replies still shown as working). */
   chatSince: (id: string, after: number, check: number[]) =>
     request<{ messages: ChatMessage[] }>("GET", `/api/chats/${enc(id)}/messages?${q({ after: String(after), check: check.join(",") })}`),
-  sendChat: (id: string, text: string, config?: { model?: { provider: string; id: string }; thinkingLevel?: string }) => request<{ message: ChatMessage }>("POST", `/api/chats/${enc(id)}/messages`, { text, ...config }),
+  sendChat: (id: string, text: string, config?: { model?: { provider: string; id: string }; thinkingLevel?: string; mentions?: { kind: "agent"; agentId: string; model?: { provider: string; id: string } }[] }) => request<{ message: ChatMessage }>("POST", `/api/chats/${enc(id)}/messages`, { text, ...config }),
+  agents: () => request<{ mine: Agent[]; others: PublicAgent[] }>("GET", "/api/agents"),
+  createAgent: (body: { nickname: string; harness: string; models: ModelRef[] | "all"; defaultModel?: ModelRef }) => request<{ agent: Agent }>("POST", "/api/agents", body),
+  updateAgent: (id: string, body: Record<string, unknown>) => request<{ agent: Agent }>("PATCH", `/api/agents/${enc(id)}`, body),
+  agentModels: (id: string) => request<{ models: ModelInfo[]; default?: ModelRef }>("GET", `/api/agents/${enc(id)}/models`),
+  tasks: (role: "requester" | "owner") => request<{ tasks: Task[] }>("GET", `/api/tasks?${q({ role })}`),
+  createTask: (body: Record<string, unknown>) => request<{ task: Task }>("POST", "/api/tasks", body),
+  taskDecision: (id: string, body: Record<string, unknown>) => request<{ task: Task }>("POST", `/api/tasks/${enc(id)}/decision`, body),
+  taskRelease: (id: string, text?: string) => request<{ task: Task }>("POST", `/api/tasks/${enc(id)}/release`, text === undefined ? {} : { text }),
+  taskCancel: (id: string) => request<{ task: Task }>("POST", `/api/tasks/${enc(id)}/cancel`, {}),
+  grants: () => request<{ grants: Grant[] }>("GET", "/api/grants"),
+  revokeGrant: (id: string) => request("POST", `/api/grants/${enc(id)}/revoke`, {}),
+  federationIdentity: () => request<FederationIdentity>("GET", "/api/federation/identity"),
+  federationPeers: () => request<{ peers: Peer[] }>("GET", "/api/federation/peers"),
+  connectPeer: (body: { domain: string; note?: string; tenants: string[] }) => request<{ peer: Peer; fingerprint: string }>("POST", "/api/federation/peers", body),
+  peerAction: (domain: string, action: string, body?: Record<string, unknown>) => request(`POST`, `/api/federation/peers/${enc(domain)}/${action}`, body ?? {}),
+  federationInvites: () => request<{ invites: FederationInvite[] }>("GET", "/api/federation/invites"),
+  checkpoints: (key: string) => request<{ checkpoints: Checkpoint[]; snapshots: boolean }>("GET", `/api/sessions/${enc(key)}/checkpoints`),
+  checkpointDiff: (key: string, commit: string, against?: string) => request<{ files: { path: string; status: string }[] }>("GET", `/api/sessions/${enc(key)}/checkpoints/${enc(commit)}/diff${against ? `?against=${enc(against)}` : ""}`),
+  revertCheckpoint: (key: string, commit: string) => request<{ changed: string[] }>("POST", `/api/sessions/${enc(key)}/revert`, { commit }),
   deleteChatMessage: (id: string, messageId: number) => request<{ ok: true; queued: boolean }>("DELETE", `/api/chats/${enc(id)}/messages/${messageId}`),
   editChat: (id: string, messageId: number, text: string) => request<{ message: ChatMessage }>("POST", `/api/chats/${enc(id)}/messages/${messageId}/edit`, { text }),
   reactChat: (id: string, messageId: number, emoji: string) => request<{ message: ChatMessage }>("POST", `/api/chats/${enc(id)}/messages/${messageId}/reactions`, { emoji }),

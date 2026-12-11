@@ -164,3 +164,16 @@ Store `omitted` events locally as type `omitted` (add it to `EventBodies` as `{}
 - [ ] Two paired servers: share a project, read rooms on both sides, chat across, reactions work, history cutoff respected.
 - [ ] No secrets, absolute paths, checkpoints or usage leave the host (test 2 + manual check of wire logs).
 - [ ] `docs/federation.md` covers sharing projects, history choices, what is and isn't shared, and read-only behaviour when the host is down.
+
+## Implementation notes
+
+- Implemented: host/replica project records, per-room `visibleFromSeq` from the history choice,
+  invites/accept/leave/removed, `member.add/remove` projections (`room_members`), egress
+  sanitization before append (`appendFederated`), `omitted` wire markers for local-only types and
+  for history below the cutoff, outbox worker with backoff, inbox with hash/sig verification and
+  gap catch-up, submit endpoint with author/membership/edit-ownership checks, blob access checks
+  via `blob_refs`.
+- Replica chat messages submit to the host from `chats.ts`; remote messages mirror into the local
+  chat store (own submissions echoing back are skipped). Reactions/edits from remote authors are
+  ledger events; the mirrored chat row is not re-edited in v1.
+- Two-server integration is covered by `federation-projects.test.ts`.

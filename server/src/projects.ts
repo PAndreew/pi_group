@@ -26,7 +26,22 @@ import { projectSecretKeys } from "./vault.js";
  * are in waits until each of them approves. See docs/projects.md.
  */
 
+/** History a project owner grants a new member (P8). */
+export type HistoryChoice = "none" | { days: number } | "all";
+
+/** Federation state of a project (P8). */
+export interface ProjectFederation {
+	role: "host" | "replica";
+	host: string;
+	conversationId: string;
+	remoteMembers: { principal: string; server: string; access: "read" | "write"; history: HistoryChoice; addedAt: string }[];
+	settings: { agentsAllowed: boolean; shareToolOutput: boolean; defaultHistory: HistoryChoice; memoryIncludesRemote?: boolean; shareOverview?: boolean };
+}
+
 export interface Project {
+	federation?: ProjectFederation;
+	/** Replica frozen because the host removed this server (P8). */
+	federationRemoved?: boolean;
 	tenantId?: string;
 	id: string;
 	name: string;

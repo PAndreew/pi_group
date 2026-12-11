@@ -88,3 +88,11 @@ The session menu's Keep live option is independent of keeping an agent process r
 - `POST /api/memory-bridge/:key` and `POST /api/memory-bridge/:key/update` (session bridge credential): the pi extension's `project_memory` and `project_memory_update` tools.
 
 The in-session update just before the prompt cache expired (with per-provider cache timings) was replaced by the hourly sync: it made people wait behind housekeeping turns and ran on the session's expensive model.
+
+## Shared memory in federated projects
+
+In a project shared with other servers, topics marked `shared: true` replicate to member servers
+(see [federation.md](federation.md)). The host is the only writer: replicas keep a read-only copy
+and their agents read it through the same `project_memory` tool, while writes are refused with the
+host named. Member servers can submit suggestions (`memory.suggest`), which the host's next
+consolidation reads as input. Private topics never leave the host.

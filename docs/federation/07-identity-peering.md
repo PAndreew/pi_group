@@ -152,3 +152,14 @@ Settings → **Federation** (visible to admins when federation is on): own domai
 - [ ] Two servers on one machine can pair through the UI.
 - [ ] `/.well-known/beezy` is reachable without login only when federation is on; `/fed/v1/*` returns 404 when off.
 - [ ] `docs/federation.md` (new, user/admin-facing) explains setup: public URL, TLS via reverse proxy, pairing, fingerprints, suspend/block.
+
+## Implementation notes
+
+- Implemented as specified (`federation/identity.ts`, `signing.ts`, `client.ts`, `peers.ts`,
+  admin routes in `federation/routes.ts`): Ed25519 keys, `/.well-known/beezy`, RFC 9421-subset
+  signing with replay cache and one-shot key refetch, SSRF-safe client, pending/active/suspended/
+  blocked lifecycle including simultaneous-request auto-accept, shadow users (`fed:name@domain`,
+  login and password changes refused).
+- Ledger events are signed when federation is on via a signer registered at startup
+  (`registerEventSigner`); `kid` is migration 2.
+- No `agent.card` section in the well-known document (served per project in P8/P9, as specified).

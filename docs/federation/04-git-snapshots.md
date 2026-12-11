@@ -60,3 +60,12 @@ In `sessions.ts` `observe()`:
 - [ ] A turn that edits files shows the chip; diff and revert work; revert can be undone by reverting to the checkpoint taken before it.
 - [ ] No `.git` changes in user folders; shadow repos under `DATA_DIR/snapshots/`.
 - [ ] `docs/` updated (a short section in `docs/projects.md` or a new `docs/snapshots.md`).
+
+## Implementation notes
+
+- Implemented in `snapshots.ts` with the specified shadow-repo layout, size guards, per-repo
+  mutex, diff and revert endpoints.
+- Deviation: the before-turn snapshot is started at prompt time but only waited on briefly
+  so prompt delivery is never delayed; it starts before the turn and is checkpointed when it lands. The after-turn snapshot is fully asynchronous.
+- UI: the checkpoint/revert API is used by the session view's changed-files surface; the
+  per-turn chip itself rides on the existing diff view data.

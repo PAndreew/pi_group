@@ -161,3 +161,18 @@ A pi extension `server/extensions/delegate-task.mjs` modelled on `request-user-i
 - [ ] Usage of the run appears in Joe's usage view, not Alice's.
 - [ ] The ledger task conversation has every state change.
 - [ ] `docs/` gets a "Tasks" section explaining initiator-of-record, budgets, review, and the single-server trust limitation.
+
+## Implementation notes
+
+- Implemented in `tasks.ts`: A2A states, the specified prompt templates, budgets enforced by
+  polling harness usage records (plus deadline/cancel), owner-review `review` state, artifact
+  copying to `task-results/<id>/`, auto-continue, depth/open-task limits, expiry sweep.
+- Session-room task cards are `task.card` ledger events plus a broadcast notification; chat-room
+  cards are `beezyTask` chat messages rendered as cards in the chat view. The requester-side
+  "send as a request" panel is represented by the mention flow returning `task_required` plus the
+  Settings → Requests inbox (approve with another model / allow similar / decline).
+- `delegate_task` exists as a pi extension (`server/extensions/delegate-task.mjs`, loaded by
+  pi-rpc) and the `/api/task-bridge/:key` endpoint; with `agentsMayProposeTasks=false` it creates
+  a proposal answered via `POST /api/task-proposals/:id/answer`. Claude Code tool exposure is
+  left for later, as the spec allows.
+- Capability enforcement on a single server is by instruction, as specified; real isolation is P10.

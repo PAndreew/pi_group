@@ -67,7 +67,48 @@ export const config = {
 	 */
 	extensionOrigins: ["chrome-extension://kjfklifldbgokchceodboicinnfelnmk", ...(process.env.EXTENSION_ORIGINS ?? "").split(",").map((o) => o.trim()).filter((o) => /^(chrome|moz)-extension:\/\/[a-z0-9-]+$/i.test(o))],
 	webDist: path.resolve(env("WEB_DIST", path.join(import.meta.dirname, "..", "..", "web", "dist"))),
+	/** Ledger mode: off, shadow (dual-write), or primary (read from the ledger). */
+	ledgerMode: (env("BEEZY_LEDGER", "shadow") as "off" | "shadow" | "primary"),
+	/** Federation (P7+): on only with a valid public URL (https, or insecure dev mode). */
+	federationOn: false,
+	/** Public URL of this server, e.g. https://beezy.example.org (no path); empty when unset. */
+	publicUrl: (process.env.BEEZY_PUBLIC_URL ?? "").replace(/\/+$/, ""),
+	/** This server's federated domain: the host of publicUrl, with port when non-default. */
+	domain: "",
+	/** Dev only: allow http:// and private peer addresses for federation tests. */
+	federationInsecure: bool("BEEZY_FEDERATION_INSECURE", false),
+	/** Per-turn workspace snapshots in a shadow git repo (P4); off with SNAPSHOTS=off. */
+	snapshotsEnabled: process.env.SNAPSHOTS !== "off" && process.env.BEEZY_SNAPSHOTS !== "off",
+	snapshotMaxFileMb: num("SNAPSHOT_MAX_FILE_MB", 10),
+	snapshotMaxTotalMb: num("SNAPSHOT_MAX_TOTAL_MB", 500),
+	/** Sandbox (P10): container runtime podman|docker|off (default auto-detect). */
+	sandboxRuntime: env("SANDBOX_RUNTIME", "auto"),
+	sandboxImage: env("SANDBOX_IMAGE", "beezy-sandbox:latest"),
+	sandboxGatewayUrl: env("SANDBOX_GATEWAY_URL", "http://host.containers.internal:8791"),
+	/** Model gateway endpoint for sandboxed runs (empty = sandbox credential issuance unavailable). */
+	gatewayUrl: env("BEEZY_GATEWAY_URL", ""),
+	gatewayAdminToken: process.env.BEEZY_GATEWAY_ADMIN_TOKEN ?? "",
 };
+
+// Federation is on only when requested and the public URL is usable; otherwise stay disabled and say why.
+{
+	const requested = (process.env.BEEZY_FEDERATION ?? "off").toLowerCase() === "on";
+	if (requested) {
+		let ok = false;
+		try {
+			const url = new URL(config.publicUrl);
+			const isHttps = url.protocol === "https:";
+			const devHttp = config.federationInsecure && url.protocol === "http:";
+			if ((isHttps || devHttp) && !url.pathname.replace(/\//g, "")) {
+				config.domain = url.host.toLowerCase();
+				ok = true;
+			}
+		} catch { /* missing/invalid below */ }
+		if (ok) config.federationOn = true;
+		else console.error("federation: BEEZY_FEDERATION=on but BEEZY_PUBLIC_URL is missing or not a bare https URL; federation stays off");
+		if (config.federationInsecure) console.warn("federation: BEEZY_FEDERATION_INSECURE is on — dev mode, plain http peers allowed");
+	}
+}
 
 // Kept outside the common config surface; never inherited by agent/terminal children.
 export const lipreadConfig = {

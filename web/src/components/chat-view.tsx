@@ -215,11 +215,11 @@ export function ChatView({ chatId }: { chatId: string }) {
     if (lastId && document.visibilityState === "visible") void api.readChat(chatId, lastId).catch(() => {})
   }, [chatId, lastId, messages])
 
-  const send = async ({ raw, pi }: ParsedMessage) => {
+  const send = async ({ raw, pi, mentions }: ParsedMessage) => {
     setSending(true)
     try {
       const body = appendFileReferences(raw, attachments).trimEnd()
-      const { message } = await api.sendChat(chatId, replyPrompt(body, reply, true), pi || reply?.assistant ? composerConfig : undefined)
+      const { message } = await api.sendChat(chatId, replyPrompt(body, reply, true), { ...(pi || reply?.assistant ? composerConfig : {}), ...(mentions?.length ? { mentions } : {}) })
       setMessages((current) => mergeMessages(current, [message]))
       setText("")
       setAttachments([])
@@ -345,6 +345,17 @@ export function ChatView({ chatId }: { chatId: string }) {
                 <MessageActions copy={content} onReply={onReply} onShare={() => setForwarding(content)} onEdit={() => startEdit(m, content)} editBlocked={piWorking ? "Wait until Beezy has finished" : m.status !== "done" ? "Only finished replies can be edited" : undefined} />
               ) : null
               return <div key={m.id} id={sourceId} {...replySource(content)}><PiMessage m={m} folder={chat?.folder} onWatch={watch} actions={actions}><InteractionCards cards={cards} canWrite={Boolean(chat?.members.some((member) => member.id === user?.id))} onResolved={interactions.onResolved} /></PiMessage></div>
+            }
+            if ((m.message as { role?: string }).role === "beezyTask") {
+              const taskId = String((m.message as { taskId?: string }).taskId ?? "")
+              const taskStatus = String((m.message as { status?: string }).status ?? m.status ?? "")
+              return (
+                <div key={m.id} id={sourceId} className="rounded border p-3 text-sm">
+                  <span className="font-medium">{tr("ui.task-card")}</span> <span className="text-muted-foreground">{taskId}</span>
+                  <span className="ml-2 rounded-full bg-muted px-2 py-0.5 text-xs">{taskStatus}</span>
+                  <p className="pt-1 text-xs text-muted-foreground">{tr("ui.tasks-intro")}</p>
+                </div>
+              )
             }
             const authorId = (m.message.author as { id?: string } | undefined)?.id
             const own = authorId === user?.id

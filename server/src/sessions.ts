@@ -33,6 +33,14 @@ import type { AgentMessage, HarnessAdapter, LiveSession, PromptInput, SessionEve
 import { type Access, type PendingDelete, type SessionMeta, save, saveNow, store, type User } from "./store.js";
 
 import { tenantAccess, isTenantMember, tenantOf } from "./tenants.js";
+import { agentById, defaultAgentOf, ensureAgents, resolveAgentModel } from "./agents.js";
+import { conversationByNativeKey, deleteConversation as deleteLedgerConversation } from "./ledger/ledger.js";
+import { materializeIfNeeded } from "./ledger/materialize.js";
+import { checkParity } from "./ledger/parity.js";
+import { conversationMessages, syncSession, syncSessionEdit, syncSessionMeta } from "./ledger/sync.js";
+import { appendCheckpoint, mountSnapshots, snapshot, snapshotWorthy } from "./snapshots.js";
+import { answerTaskProposal, localUserId, mountTasks, registerTaskDeps } from "./tasks.js";
+import { containerArgs, issueRunToken, sandboxRuntime } from "./sandbox/container.js";
 import { currentTenant, inTenant, tenantId } from "./tenant-context.js";
 
 export type EffectiveAccess = "admin" | "owner" | Access;
@@ -195,6 +203,13 @@ class Hub {
 		const was = this.running.get(key);
 		this.running.set(key, running);
 		if (!was || running) return;
+		try {
+			const meta0 = store.session(key);
+			if (meta0 && config.ledgerMode !== "off") {
+				syncSession(meta0, live.state.messages, { model: live.state.model });
+				if (snapshotWorthy(meta0.cwd)) void snapshot(meta0.tenantId ?? "work", meta0.cwd).then((commit) => { if (commit) appendCheckpoint(meta0, commit, "after"); }).catch(() => {});
+			}
+		} catch (error) { console.error("ledger sync:", (error as Error).message); }
 		const state = live.state;
 		const last = lastAssistant(state);
 		if (state.notice?.level === "error") this.finish(key, { kind: "error", text: state.notice.text });
@@ -323,6 +338,7 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 	mountInteractions(router, load);
 
 	const ensureLive = async (meta: SessionMeta, adapter: HarnessAdapter) => {
+		await materializeIfNeeded(meta, adapter).catch((error) => console.error("ledger materialize:", (error as Error).message));
 		const live = await adapter.open(meta.id, meta.cwd);
 		hub.attach(meta.key, live);
 		return live;
@@ -334,9 +350,22 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 	/** Start a session for `user` in `cwd` with their saved defaults unless overridden. */
 	const createSession = async (
 		user: User,
-		input: { harness: string; cwd: string; name?: string; model?: { provider: string; id: string }; thinkingLevel?: string; visibility?: SessionMeta["visibility"]; shares?: SessionMeta["shares"]; projectId?: string },
+		input: { harness: string; cwd: string; name?: string; model?: { provider: string; id: string }; thinkingLevel?: string; visibility?: SessionMeta["visibility"]; shares?: SessionMeta["shares"]; projectId?: string; agentId?: string; sandboxCommand?: { command: string; args: string[] } },
 	) => {
 		if (!isTenantMember(user.id)) throw new HttpError(403, "Tenant unavailable");
+		// Named agents (P5): the agent decides harness/profile/defaults; only your own agents.
+		let agentRow: ReturnType<typeof agentById>;
+		if (input.agentId) {
+			agentRow = agentById(input.agentId);
+			if (!agentRow) throw new HttpError(404, "Agent not found");
+			if (agentRow.ownerId !== user.id) throw new HttpError(403, "Use a task to ask someone else's agent");
+			if (agentRow.archived) throw new HttpError(409, "That agent is archived");
+			input = { ...input, harness: agentRow.harness, thinkingLevel: input.thinkingLevel ?? agentRow.thinkingLevel, model: input.model ?? agentRow.defaultModel };
+		} else {
+			agentRow = defaultAgentOf(user.id);
+			if (agentRow && agentRow.harness === input.harness) input = { ...input, agentId: agentRow.id };
+		}
+		void agentRow;
 		resolveSafe(toRel(input.cwd));
 		const adapter = adapterOf(input.harness);
 		if (adapter.id === CLAUDE_CODE && (input.visibility === "shared" || input.shares?.length)) {
@@ -351,6 +380,7 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 		const live = await withNewSessionOwner(user.id, tenantId(), () => adapter.create(input.cwd, {
 			ownerId: user.id,
 			...(profile && !explicit ? {} : creationOptions(input, user.sessionDefaults)), name: input.name, authProfile: profile,
+			sandboxCommand: input.sandboxCommand,
 		}));
 		const meta = store.upsertSession({
 			key: `${adapter.id}:${live.id}`,
@@ -360,6 +390,7 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 			ownerId: user.id,
 			name: input.name || undefined,
 			projectId: input.projectId,
+			agentId: input.agentId,
 			visibility: input.visibility ?? "private",
 			shares: (input.shares ?? []).filter((s) => s.userId !== user.id && isTenantMember(s.userId)),
 		});
@@ -460,6 +491,11 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 		saveNow();
 		try {
 			if (selectedModel && (live.state.model?.provider !== selectedModel.provider || live.state.model?.id !== selectedModel.id)) await live.setModel(selectedModel.provider, selectedModel.id);
+			if (config.ledgerMode !== "off" && snapshotWorthy(meta.cwd)) {
+				// Start the before-snapshot now without delaying the prompt: it begins before the
+				// turn's file changes and appends its checkpoint when the commit lands.
+				void snapshot(meta.tenantId ?? tenantId(), meta.cwd).then((commit) => { if (commit) appendCheckpoint(meta, commit, "before"); }).catch(() => {});
+			}
 			await live.prompt(input);
 			if (useShared) hub.broadcast(meta.key, { type: "notify", level: "info", text: `Using workspace fallback: ${selectedModel!.provider}/${selectedModel!.id}` });
 			if (injectMemory) loadedMemory.set(live, Date.now());
@@ -569,6 +605,7 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 			const firstUser = messages.find((m) => m.role === "user");
 			current.firstMessage = firstUser ? firstLine(messageText(firstUser)) : undefined;
 		}
+		try { syncSessionEdit(current, target.index, "remove" in target ? undefined : messages[target.index]); } catch (error) { console.error("ledger edit:", (error as Error).message); }
 		saveNow();
 		const state: SessionState = { messages, partial: null, toolOutputs: {}, runningTools: [], running: false, queue: { steering: [], followUp: [] }, dialogs: [], live: false, name: current.name ?? stored.name };
 		hub.broadcast(meta.key, { type: "state", state: hub.state(meta.key, state) });
@@ -683,6 +720,8 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 			archivedAt: meta.archivedAt,
 			shares: meta.shares.map((s) => ({ ...s, username: store.userById(s.userId)?.username ?? "unknown" })),
 			access: accessOf(user, meta),
+			agentId: meta.agentId,
+			taskId: meta.taskId,
 			projectId: projectIdOf(meta.cwd, meta.projectId, meta.tenantId ?? "work"),
 		};
 	};
@@ -862,6 +901,7 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 				visibility: z.enum(["private", "shared"]).default("private"),
 				shares: shareSchema.default([]),
 				projectId: z.string().optional(),
+				agentId: z.string().optional(),
 				memoryPrivate: z.boolean().default(false),
 			})
 			.parse(req.body);
@@ -886,8 +926,10 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 		else if (live) hub.attach(key, live);
 		else {
 			const stored = await adapter.readSession(meta.id, meta.cwd).catch(() => undefined);
+			if (stored && config.ledgerMode !== "off") { try { syncSession(meta, stored.messages, { model: stored.model }); } catch { /* shadow only */ } }
+			const ledgerMessages = conversationMessages(meta);
 			const state: SessionState = {
-				messages: stored?.messages ?? [],
+				messages: ledgerMessages ?? stored?.messages ?? [],
 				partial: null,
 				toolOutputs: {},
 				runningTools: [],
@@ -1001,6 +1043,10 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 	router.post("/sessions/:key/model", async (req, res) => {
 		const { meta, adapter } = writable(req);
 		const body = z.object({ provider: z.string(), id: z.string() }).parse(req.body);
+		if (meta.agentId) {
+			const agent = agentById(meta.agentId);
+			if (agent) resolveAgentModel(agent, body, await adapter.listModels().catch(() => []));
+		}
 		const user = req.user!;
 		await serializeSessionChange(meta, async () => {
 			if (meta.harness !== "pi") {
@@ -1036,6 +1082,7 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 		const body = z.object({ name: z.string().max(120) }).parse(req.body);
 		meta.name = body.name.trim() || undefined;
 		save();
+		try { syncSessionMeta(meta, { title: meta.name }); } catch { /* shadow only */ }
 		await adapter.live(meta.id)?.setName(body.name);
 		res.json({ ok: true });
 	});
@@ -1100,7 +1147,10 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 		deleting.add(key);
 		try {
 			const purged = await adapter.deleteSession(meta.id, meta.cwd);
-			if (purged) store.removeSession(key);
+			if (purged) {
+				store.removeSession(key);
+				try { const conv = conversationByNativeKey(key); if (conv) deleteLedgerConversation(conv.id); } catch { /* shadow only */ }
+			}
 			else {
 				const current = store.session(key) ?? meta;
 				current.deleted = true;
@@ -1189,7 +1239,7 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 		sessionSummary: (meta: SessionMeta, user: User) => summary(meta, user),
 		editSession,
 		deleteFromSession,
-		readMessages: async (meta: SessionMeta) => (await adapterOf(meta.harness).readSession(meta.id, meta.cwd))?.messages ?? [],
+		readMessages: async (meta: SessionMeta) => conversationMessages(meta) ?? (await adapterOf(meta.harness).readSession(meta.id, meta.cwd))?.messages ?? [],
 		listModels: (harness: string) => adapterOf(harness).listModels(),
 	};
 	chats = mountChats(router, chatDeps);
@@ -1209,6 +1259,56 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 			saveNow();
 		},
 	});
+	router.get("/admin/ledger/parity", requireAdmin, async (req, res) => {
+		const tenant = typeof req.query.tenant === "string" ? req.query.tenant : undefined;
+		res.json(await checkParity(adapters, { tenantId: tenant }));
+	});
+	mountSnapshots(router, (key, userId) => {
+		const user = store.userById(userId);
+		if (!user) throw new HttpError(404, "Session not found");
+		const loaded = loadSession(key, user);
+		return { meta: loaded.meta, access: loaded.access };
+	});
+	registerTaskDeps({
+		createSession,
+		promptSession: (meta, user, input) => promptSession(meta, user, input),
+		onRun: (listener) => void hub.onRun(listener),
+		sendTo: (userId, event) => hub.sendTo(userId, event),
+		usageOf: async (meta) => (await adapterOf(meta.harness).usageRecords?.(meta.id, meta.cwd)) ?? [],
+		abortSession: async (meta) => { await adapterOf(meta.harness).live(meta.id)?.abort(); },
+		postChatAgentMessage: (chatId, author, text, extra) => chats.postAgentMessage(chatId, author, text, extra),
+		postChatTaskCard: (chatId, task) => chats.postTaskCard(chatId, task),
+		promptChatForAgent: (chatId, user, text) => chats.promptAgent(chatId, user, text),
+		broadcastSession: (key, event) => hub.broadcast(key, event as never),
+		accessOf: (user, meta) => accessOf(user, meta),
+		runSandboxed: async (task, agent, workDir) => {
+			const runtime = await sandboxRuntime();
+			if (!runtime) throw new HttpError(503, "sandbox unavailable");
+			const ownerId = localUserId(task.target.ownerId);
+			const owner = ownerId ? store.userById(ownerId) : undefined;
+			if (!owner) throw new HttpError(500, "Task owner not found");
+			const model = task.target.approvedModel ?? task.target.requestedModel ?? agent.defaultModel;
+			if (!model) throw new HttpError(400, "No model selected for the sandboxed run");
+			const token = await issueRunToken({ tenantId: task.tenantId, ownerId: owner.id, provider: model.provider, model: model.id });
+			if (!token) throw new HttpError(503, "sandbox unavailable: the model gateway did not issue a run token (is BEEZY_GATEWAY_URL configured?)");
+			const withWeb = (task.approvedCapabilities ?? task.capabilities).includes("web");
+			const allowShell = (task.approvedCapabilities ?? task.capabilities).includes("shell");
+			const meta = await createSession(owner, {
+				harness: "pi", cwd: workDir, model, thinkingLevel: agent.thinkingLevel, visibility: "private",
+				name: `Task from ${task.requester}`, agentId: agent.id,
+				sandboxCommand: { command: runtime, args: containerArgs(runtime, task, { workDir, gatewayUrl: config.sandboxGatewayUrl, runToken: token.token, withWeb, allowShell }) },
+			});
+			return meta.key;
+		},
+	});
+	mountTasks(router);
+	router.post("/task-proposals/:id/answer", requireAuth, async (req, res) => {
+		const { send } = z.object({ send: z.boolean() }).parse(req.body);
+		const task = await answerTaskProposal(String(req.params.id), send);
+		res.json({ task: task ?? null });
+	});
+	ensureAgents();
+
 	mountJobs(router, {
 		...chatDeps,
 		isRunning,

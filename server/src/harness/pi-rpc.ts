@@ -84,14 +84,15 @@ class RpcProcess {
 	onRecord: (record: RpcRecord) => void = () => {};
 	onExit: (code: number | null) => void = () => {};
 
-	constructor(args: string[], cwd: string, readonly sessionKey?: string, readonly authProfile?: string) {
+	constructor(args: string[], cwd: string, readonly sessionKey?: string, readonly authProfile?: string, spawner?: (command: string, argv: string[], opts: { cwd: string; env: Record<string, string | undefined>; shell?: boolean }) => SandboxProcess) {
 		const extension = (name: string) => ["--extension", path.resolve(import.meta.dirname, "..", "..", "extensions", name)];
-		if (sessionKey) args = [...args, ...extension("request-user-input.mjs"), ...extension("file-links.mjs"), ...extension("rich-blocks.mjs"), ...extension("app-guide.mjs"), ...extension("scheduled-jobs.mjs"), ...extension("process-watch.mjs"), ...extension("applets.mjs"), ...extension("vault.mjs"), ...extension("browser.mjs"), ...extension("context-policy.mjs"), ...extension("project-memory.mjs")];
+		// Sandboxed processes (P10) run in a container without the server's extension files.
+		if (sessionKey && !spawner) args = [...args, ...extension("request-user-input.mjs"), ...extension("file-links.mjs"), ...extension("rich-blocks.mjs"), ...extension("app-guide.mjs"), ...extension("scheduled-jobs.mjs"), ...extension("process-watch.mjs"), ...extension("applets.mjs"), ...extension("vault.mjs"), ...extension("browser.mjs"), ...extension("context-policy.mjs"), ...extension("project-memory.mjs"), ...extension("delegate-task.mjs")];
 		const { command, argv, shell } = piCommand(args);
 		const base = agentEnvironment();
 		delete base.BEEZY_GATEWAY_TOKEN_FILE;
-		const env = { ...(authProfile ? piProfileEnvironment(base, authProfile) : base), PI_SKIP_VERSION_CHECK: "1", ...(sessionKey ? interactionEnvironment(sessionKey) : {}) };
-		this.child = platform().sandbox.spawn(command, argv, {
+		const env = { ...(authProfile ? piProfileEnvironment(base, authProfile) : base), PI_SKIP_VERSION_CHECK: "1", ...(sessionKey && !spawner ? interactionEnvironment(sessionKey) : {}) };
+		this.child = spawner ? spawner(command, argv, { cwd, env, shell }) : platform().sandbox.spawn(command, argv, {
 			cwd,
 			env,
 			shell,
@@ -575,6 +576,46 @@ export class PiRpcAdapter implements HarnessAdapter {
 		return { messages: entriesToMessages(records), name, model, thinkingLevel: typeof thinkingLevel === "string" ? thinkingLevel : undefined };
 	}
 
+	/** Every message entry of the session file with its pi ids (for the ledger importer): { piId, parentPiId, message, timestamp }. */
+	async allMessageEntries(id: string, cwd: string): Promise<{ piId: string; parentPiId?: string; message: AgentMessage; timestamp?: string }[]> {
+		const file = await this.fileOf(id, cwd);
+		if (!file) return [];
+		const records = await readJsonl(file);
+		const out: { piId: string; parentPiId?: string; message: AgentMessage; timestamp?: string }[] = [];
+		for (const r of records) {
+			if (r.type === "message" && r.id && r.message?.role !== "system") out.push({ piId: String(r.id), parentPiId: r.parentId ? String(r.parentId) : undefined, message: r.message as AgentMessage, timestamp: typeof r.timestamp === "string" ? r.timestamp : undefined });
+			else if (r.type === "compaction" && r.id) out.push({ piId: String(r.id), parentPiId: r.parentId ? String(r.parentId) : undefined, message: { role: "compactionSummary", summary: r.summary, tokensBefore: r.tokensBefore, timestamp: r.timestamp ? Date.parse(String(r.timestamp)) : undefined }, timestamp: typeof r.timestamp === "string" ? r.timestamp : undefined });
+			else if (r.type === "branch_summary" && r.id) out.push({ piId: String(r.id), parentPiId: r.parentId ? String(r.parentId) : undefined, message: { role: "branchSummary", summary: r.summary, timestamp: r.timestamp ? Date.parse(String(r.timestamp)) : undefined }, timestamp: typeof r.timestamp === "string" ? r.timestamp : undefined });
+			else if (r.type === "custom_message" && r.id && r.display) out.push({ piId: String(r.id), parentPiId: r.parentId ? String(r.parentId) : undefined, message: { role: "custom", customType: r.customType, content: r.content, timestamp: r.timestamp ? Date.parse(String(r.timestamp)) : undefined }, timestamp: typeof r.timestamp === "string" ? r.timestamp : undefined });
+		}
+		return out;
+	}
+
+	/** Write a fresh pi session file for `messages` (ledger materialize, P3); keeps one .bak of the replaced file. */
+	async materialize(id: string, cwd: string, messages: AgentMessage[], meta: { name?: string; model?: { provider: string; id: string }; thinkingLevel?: string }) {
+		if (this.live(id)) throw new Error("Stop the session before materializing it");
+		const dir = sessionDirFor(cwd);
+		await fs.mkdir(dir, { recursive: true });
+		const existing = await this.fileOf(id, cwd).catch(() => undefined);
+		const file = existing ?? path.join(dir, `${id}.jsonl`);
+		if (existing && !existsSync(`${existing}.bak`)) await fs.rename(existing, `${existing}.bak`).catch(() => {});
+		const records: Record<string, unknown>[] = [{ type: "session", id, cwd, timestamp: new Date().toISOString() }];
+		let parent: string | null = null;
+		let n = 0;
+		for (const message of messages) {
+			const entryId = `m${n++}`;
+			records.push({ type: "message", id: entryId, parentId: parent, timestamp: message.timestamp ? new Date(message.timestamp).toISOString() : new Date().toISOString(), message: { ...message, timestamp: message.timestamp ?? Date.now() } });
+			parent = entryId;
+		}
+		if (meta.model) records.push({ type: "model_change", id: `mc${n}`, parentId: parent, provider: meta.model.provider, modelId: meta.model.id });
+		if (meta.thinkingLevel) records.push({ type: "thinking_level_change", id: `tl${n}`, parentId: parent, thinkingLevel: meta.thinkingLevel });
+		if (meta.name) records.push({ type: "session_info", id: `si${n}`, parentId: parent, name: meta.name });
+		const tmp = `${file}.tmp`;
+		await fs.writeFile(tmp, records.map((r) => JSON.stringify(r)).join("\n") + "\n");
+		await fs.rename(tmp, file);
+		this.files.delete(file);
+	}
+
 	/** Rewrite the message's line in pi's session file; pi reads the file again when the session is next opened. */
 	async editMessage(id: string, cwd: string, index: number, content: unknown) {
 		if (this.live(id)) throw new Error("Stop the session before editing it");
@@ -675,7 +716,8 @@ export class PiRpcAdapter implements HarnessAdapter {
 		const args = ["--mode", "rpc", "--session-id", id];
 		if (options.authProfile) args.push("--session-dir", sessionDirFor(cwd));
 		if (options.name) args.push("--name", options.name);
-		const session = new PiLiveSession(id, cwd, new RpcProcess(args, cwd, `pi:${id}`, options.authProfile));
+		const spawner = options.sandboxCommand ? (command: string, argv: string[], opts: { cwd: string; env: Record<string, string | undefined>; shell?: boolean }) => platform().sandbox.spawn(options.sandboxCommand!.command, options.sandboxCommand!.args, opts) : undefined;
+		const session = new PiLiveSession(id, cwd, new RpcProcess(args, cwd, `pi:${id}`, options.authProfile, spawner));
 		await session.start([]);
 		this.track(session);
 		if (options.model) await session.setModel(options.model.provider, options.model.id);

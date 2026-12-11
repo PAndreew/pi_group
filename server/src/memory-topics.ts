@@ -15,7 +15,7 @@ export const OVERVIEW_MAX = 1500;
 export const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const GENERATED = "<!-- Generated from memory/topics; edit the topics, not this file. -->";
 
-export interface Topic { slug: string; title: string; description: string; body: string; updatedAt: string }
+export interface Topic { slug: string; title: string; description: string; body: string; updatedAt: string; shared?: boolean }
 
 export const topicsDir = (projectDir: string) => path.join(projectDir, "memory", "topics");
 const indexFile = (projectDir: string) => path.join(projectDir, "MEMORY.md");
@@ -33,11 +33,11 @@ export function writeAtomic(file: string, text: string) {
 export function parseTopic(slug: string, text: string, updatedAt = new Date().toISOString()): Topic {
 	const match = text.replace(/\r\n/g, "\n").match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
 	const field = (name: string) => match?.[1].match(new RegExp(`^${name}:\\s*(.*)$`, "m"))?.[1].trim().replace(/^(["'])(.*)\1$/, "$2") ?? "";
-	return { slug, title: field("title") || slug, description: field("description"), body: (match ? match[2] : text).trim(), updatedAt };
+	return { slug, title: field("title") || slug, description: field("description"), body: (match ? match[2] : text).trim(), updatedAt, shared: field("shared") === "true" };
 }
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
-export const formatTopic = (t: Pick<Topic, "title" | "description" | "body">) => `---\ntitle: ${oneLine(t.title)}\ndescription: ${oneLine(t.description)}\n---\n\n${t.body.trim()}\n`;
+export const formatTopic = (t: Pick<Topic, "title" | "description" | "body" | "shared">) => `---\ntitle: ${oneLine(t.title)}\ndescription: ${oneLine(t.description)}\n${t.shared ? "shared: true\n" : ""}---\n\n${t.body.trim()}\n`;
 
 export function readTopics(dir: string): Topic[] {
 	if (!existsSync(dir)) return [];

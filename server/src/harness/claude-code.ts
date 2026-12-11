@@ -456,6 +456,23 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 		const permission: PermissionState = { mode: data.permissionMode ?? "auto", blocked: data.blocked };
 		return { ...data, permission, model: data.claudeModel ? { provider: CLAUDE_CODE, id: data.claudeModel } : undefined };
 	}
+	/** Write Beezy's JSON transcript for `messages` (ledger materialize, P3), preserving the session's owner. */
+	async materialize(id: string, cwd: string, messages: AgentMessage[], meta: { name?: string; model?: { provider: string; id: string }; thinkingLevel?: string }) {
+		if (this.live(id)) throw new HttpError(409, "Stop the session before materializing it");
+		const existing = await this.transcript(id, cwd);
+		const now = new Date().toISOString();
+		const data: Transcript = {
+			...(existing ?? { id, ownerId: "", cwd, createdAt: now }),
+			id, cwd, messages, updatedAt: now,
+			name: meta.name ?? existing?.name,
+			claudeModel: meta.model?.id ?? existing?.claudeModel,
+		};
+		await fs.mkdir(this.dir(cwd), { recursive: true, mode: 0o700 });
+		const file = this.file(id, cwd);
+		const tmp = `${file}.${randomUUID()}.tmp`;
+		await fs.writeFile(tmp, JSON.stringify(data), { mode: 0o600, flag: "wx" });
+		await fs.rename(tmp, file);
+	}
 	live(id: string) { return this.sessions.get(id); }
 	liveSessions() { return [...this.sessions.values()]; }
 	private attach(data: Transcript) {

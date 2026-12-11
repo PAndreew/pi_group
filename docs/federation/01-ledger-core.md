@@ -360,3 +360,10 @@ Cases (each its own `test()`):
 - [ ] No existing file changed except (if needed) `ports/node.ts` to support `openSql("ledger")` — it should already work for any name.
 - [ ] `ledger` database file appears in `DATA_DIR` only when the ledger is first used.
 - [ ] All public functions have a one-line doc comment.
+
+## Implementation notes
+
+- Implemented as specified. Migrations 2–4 (event `kid`, federation tables, `fed_calls`) were
+  created up front in `ledger/db.ts` so later phases did not need to edit migration 1.
+- `insertReplicatedEvent`, room-member projection upkeep and outbox enqueue on append live in
+  `ledger.ts` (needed already by the P8 wire tests); replica conversations reject local appends.

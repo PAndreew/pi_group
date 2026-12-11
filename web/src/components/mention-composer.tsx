@@ -1,5 +1,5 @@
 import { useLocale } from "@/lib/i18n"
-import { File, Folder, Monitor } from "lucide-react"
+import { Bot, File, Folder, Monitor } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { AuthorAvatar } from "@/components/author-avatar"
@@ -13,7 +13,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { DraftVaultDialog } from "@/components/vault-dialog"
 import { useDraftSecretGuard } from "@/hooks/use-draft-secret-guard"
 import { useSilentDictation } from "@/hooks/use-silent-dictation"
-import { api, type RemoteMachine } from "@/lib/api"
+import { api, type PublicAgent, type RemoteMachine } from "@/lib/api"
 import { matchMachines, remoteMachines } from "@/lib/remote-machines"
 import { cn, relativePath } from "@/lib/utils"
 
@@ -22,7 +22,12 @@ export interface Person {
   username: string
 }
 
+export interface AgentMentionRef { agentId: string; nickname: string; ownerName?: string; mine: boolean }
+
 export interface ParsedMessage {
+  /** Structured agent mentions picked in the composer (@Agent1 / model), sent to the server as data. */
+  mentions?: { kind: "agent"; agentId: string; model?: { provider: string; id: string } }[]
+  agents?: AgentMentionRef[]
   /** What was typed, mentions included. */
   raw: string
   /** Without the recognized @mentions. */
@@ -40,6 +45,12 @@ const HINT_INTERVAL_MS = 5000
 let directory: Promise<Person[]> | undefined
 const people = () => (directory ??= api.directory().then((d) => d.users, () => { directory = undefined; return [] }))
 
+let agentList: Promise<AgentMentionRef[]> | undefined
+const listAgents = () => (agentList ??= api.agents().then(({ mine, others }) => [
+  ...mine.filter((a) => !a.archived).map((a): AgentMentionRef => ({ agentId: a.id, nickname: a.nickname, mine: true })),
+  ...(others as PublicAgent[]).map((a) => ({ agentId: a.id, nickname: a.nickname, ownerName: a.ownerName, mine: false })),
+], () => { agentList = undefined; return [] }))
+
 export function parseMessage(raw: string, everyone: Person[]): ParsedMessage {
   const names = [...raw.matchAll(MENTION)].map((m) => m[2].toLowerCase())
   const mentioned = everyone.filter((p) => names.includes(p.username.toLowerCase()))
@@ -51,6 +62,7 @@ export function parseMessage(raw: string, everyone: Person[]): ParsedMessage {
 
 type Suggestion =
   | { kind: "pi" }
+  | { kind: "agent"; agent: AgentMentionRef }
   | { kind: "person"; person: Person }
   | { kind: "folder"; path: string }
   | { kind: "path"; path: string; type: "dir" | "file" }
@@ -163,6 +175,8 @@ export function MentionComposer({
   })
   useEffect(() => { if (busy || onStop || editing) dictation.cancel() }, [busy, onStop, editing, dictation.cancel])
   const [everyone, setEveryone] = useState<Person[]>([])
+  const [agentRefs, setAgentRefs] = useState<AgentMentionRef[]>([])
+  const [pickedAgents, setPickedAgents] = useState<AgentMentionRef[]>([])
   const [token, setToken] = useState<ReturnType<typeof activeToken>>()
   const [options, setOptions] = useState<Suggestion[]>([])
   const [index, setIndex] = useState(0)
@@ -176,6 +190,7 @@ export function MentionComposer({
 
   useEffect(() => {
     void people().then(setEveryone)
+    void listAgents().then(setAgentRefs)
   }, [])
 
   useEffect(() => {
@@ -185,8 +200,9 @@ export function MentionComposer({
     const q = token.query.toLowerCase()
     if (token.trigger === "@") {
       const matches = everyone.filter((p) => p.id !== selfId && p.username.toLowerCase().includes(q)).map((person) => ({ kind: "person" as const, person }))
+      const agentMatches = agentRefs.filter((a) => !pickedAgents.some((p) => p.agentId === a.agentId) && a.nickname.toLowerCase().includes(q)).map((agent) => ({ kind: "agent" as const, agent }))
       const agent = "pi".startsWith(q) || "beezy".startsWith(q)
-      setOptions([...(agent ? [{ kind: "pi" as const }] : []), ...matches])
+      setOptions([...(agent ? [{ kind: "pi" as const }] : []), ...agentMatches, ...matches])
       setIndex(0)
       return
     }
@@ -230,7 +246,7 @@ export function MentionComposer({
       alive = false
       clearTimeout(timer)
     }
-  }, [token, everyone, hash, selfId, folder, sessionKey])
+  }, [token, everyone, hash, selfId, folder, sessionKey, agentRefs, pickedAgents])
 
   const sync = (next: string, caret: number) => {
     dictation.cancel()
@@ -256,7 +272,9 @@ export function MentionComposer({
     const insert =
       s.kind === "pi"
         ? "@pi "
-        : s.kind === "person"
+        : s.kind === "agent"
+          ? `@${s.agent.nickname.replaceAll(" ", NBSP)} `
+          : s.kind === "person"
           ? `@${s.person.username} `
           : s.kind === "skill"
             ? `/skill:${s.name} `
@@ -269,6 +287,7 @@ export function MentionComposer({
     // Commit the new value before restoring the caret, within the original gesture.
     if (document.activeElement !== input.current) input.current?.focus({ preventScroll: true })
     flushSync(() => {
+      if (s.kind === "agent") setPickedAgents((current) => current.some((a) => a.agentId === s.agent.agentId) ? current : [...current, s.agent])
       if (s.kind === "folder") folderSelection?.onChange(s.path)
       if (s.kind === "machine") {
         const name = s.machine.name
@@ -293,7 +312,14 @@ export function MentionComposer({
     submitting.current = true
     try {
       const directory = prompt.includes("@") ? await people() : []
-      await onSubmit(parseMessage(prompt, directory.filter((person) => person.id !== selfId)))
+      const parsed = parseMessage(prompt, directory.filter((person) => person.id !== selfId))
+      const plain = prompt.replaceAll(NBSP, " ")
+      const stillPicked = pickedAgents.filter((a) => plain.includes(`@${a.nickname}`))
+      if (stillPicked.length) {
+        parsed.agents = stillPicked
+        parsed.mentions = stillPicked.map((a) => ({ kind: "agent" as const, agentId: a.agentId }))
+      }
+      await onSubmit(parsed)
     } finally {
       submitting.current = false
     }
@@ -310,7 +336,7 @@ export function MentionComposer({
         {/* Rows scrolled past the edges fade out, like the chat list. */}
         <ul className="chat-scroll-fade min-h-0 flex-1 overflow-y-auto px-1 py-2" role="listbox">
           {suggestions.map((s, i) => (
-            <li key={s.kind === "pi" ? "pi" : s.kind === "person" ? s.person.id : s.kind === "skill" ? `skill:${s.name}` : s.kind === "machine" ? `machine:${s.machine.id}` : `${s.kind}:${s.path}`} role="option" aria-selected={i === index}>
+            <li key={s.kind === "pi" ? "pi" : s.kind === "agent" ? `agent:${s.agent.agentId}` : s.kind === "person" ? s.person.id : s.kind === "skill" ? `skill:${s.name}` : s.kind === "machine" ? `machine:${s.machine.id}` : `${s.kind}:${s.path}`} role="option" aria-selected={i === index}>
               <button
                 type="button"
                 className={cn("flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm", i === index && "bg-accent")}
@@ -321,6 +347,13 @@ export function MentionComposer({
                 {s.kind === "pi" && (
                   <>
                     <PiAvatar small /> <span className="font-medium">Beezy</span> <span className="text-xs text-muted-foreground">{tr("ui.coding-agent-23d4a5")}</span>
+                  </>
+                )}
+                {s.kind === "agent" && (
+                  <>
+                    <Bot className="size-4 shrink-0 text-muted-foreground" />
+                    <span className="font-medium">{s.agent.nickname}{s.agent.ownerName ? ` (${s.agent.ownerName})` : ""}</span>
+                    <span className="text-xs text-muted-foreground">{s.agent.mine ? tr("ui.agents-yours") : tr("ui.agents-theirs")}</span>
                   </>
                 )}
                 {s.kind === "person" && (

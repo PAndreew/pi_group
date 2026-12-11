@@ -102,3 +102,14 @@ Today a chat has one `sessionKey` and `@pi` means "the chat's pi". Change to one
 - [ ] Renaming an agent updates old message headers (headers resolve names at render time by `agentId`).
 - [ ] Changing an agent's default model doesn't change its id, its sessions or old message headers' model labels.
 - [ ] `docs/app-guide.md` (or a new `docs/agents.md`) explains agents and mentions.
+
+## Implementation notes
+
+- Implemented in `agents.ts` (migration `ensureAgents`, routes, `resolveAgentModel`) and wired
+  into session creation (own-agent guard with the specified 403 wording) and `syncSession`
+  (`agentId` author for assistant messages).
+- Chats gained `chat_agents` (one session + cursor per agent) and structured `mentions`;
+  a typed `@Nickname` also resolves server-side. Mentioning another person's agent returns
+  `409 {code:"task_required"}`; the web dropup lists agents (own first) and sends structured
+  mentions, with an `@Nickname / model` text form when a model is picked in later UI work.
+- Web: Settings → Agents section (list, create, archive/restore, visibility, accepts-tasks).
