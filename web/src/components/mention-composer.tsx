@@ -13,16 +13,12 @@ import type { EditorView } from "prosemirror-view"
 import { DraftVaultDialog } from "@/components/vault-dialog"
 import { useDraftSecretGuard } from "@/hooks/use-draft-secret-guard"
 import { useSilentDictation } from "@/hooks/use-silent-dictation"
-import { api, type PublicAgent, type RemoteMachine } from "@/lib/api"
+import { api, type RemoteMachine } from "@/lib/api"
+import { listAgents, people, type AgentMentionRef, type Person } from "@/lib/mention-directory"
 import { matchMachines, remoteMachines } from "@/lib/remote-machines"
 import { cn, relativePath } from "@/lib/utils"
 
-export interface Person {
-  id: string
-  username: string
-}
-
-export interface AgentMentionRef { agentId: string; nickname: string; ownerName?: string; mine: boolean }
+export type { AgentMentionRef, Person }
 
 export interface ParsedMessage {
   /** Structured agent mentions picked in the composer (@Agent1 / model), sent to the server as data. */
@@ -41,15 +37,6 @@ const NBSP = "\u00a0"
 const MENTION = /(^|\s)@([\w.-]+)/g
 const PLACEHOLDER_HINTS = ["composer.placeholder", "composer.placeholderMentions", "composer.placeholderFiles"] as const
 const HINT_INTERVAL_MS = 5000
-
-let directory: Promise<Person[]> | undefined
-const people = () => (directory ??= api.directory().then((d) => d.users, () => { directory = undefined; return [] }))
-
-let agentList: Promise<AgentMentionRef[]> | undefined
-const listAgents = () => (agentList ??= api.agents().then(({ mine, others }) => [
-  ...mine.filter((a) => !a.archived).map((a): AgentMentionRef => ({ agentId: a.id, nickname: a.nickname, mine: true })),
-  ...(others as PublicAgent[]).map((a) => ({ agentId: a.id, nickname: a.nickname, ownerName: a.ownerName, mine: false })),
-], () => { agentList = undefined; return [] }))
 
 export function parseMessage(raw: string, everyone: Person[]): ParsedMessage {
   const names = [...raw.matchAll(MENTION)].map((m) => m[2].toLowerCase())

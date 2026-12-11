@@ -8,6 +8,7 @@ import { WebLink } from "@/components/web-link"
 import { api } from "@/lib/api"
 import { fileParts, isVideo, mediaRefs, withoutAttachmentList } from "@/lib/attachments"
 import { splitBrowserRefs } from "@/lib/element-refs"
+import { useMentionNames } from "@/lib/mention-directory"
 import { linkify, parseShared } from "@/lib/shared"
 import { cn } from "@/lib/utils"
 
@@ -54,6 +55,7 @@ function TextWithLinks({ text, folder }: { text: string; folder?: string }) {
 export function MessageBody({ text, folder, tinted }: { text: string; folder?: string; tinted?: boolean }) {
   const { t: tr } = useLocale()
   const shared = parseShared(text)
+  const mentions = useMentionNames(/[@#]/.test(text))
   if (!shared) {
     const { text: message, pages } = splitBrowserRefs(text)
     const body = withoutAttachmentList(message)
@@ -72,7 +74,7 @@ export function MessageBody({ text, folder, tinted }: { text: string; folder?: s
     })
     return (
       <>
-        {markdown && <Markdown text={markdown} base={folder} mode="message" className={tinted ? "agent-bubble" : undefined} />}
+        {markdown && <Markdown text={markdown} base={folder} mode="message" mentions={mentions} className={tinted ? "agent-bubble" : undefined} />}
         {attachments && <div className="mt-2 whitespace-pre-wrap wrap-anywhere"><TextWithLinks text={attachments} folder={folder} /></div>}
         <BrowserReferenceCards pages={pages} screenshots={screenshots} />
         <ImageGallery images={images} />

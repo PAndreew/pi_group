@@ -65,7 +65,7 @@ const discussion: Chat = { id: 'demo-team', title: 'Weekend crew', folder, proje
 function chatMessage(id: string, message: AgentMessage, assistant = false): ChatMessage {
   return { id: ++serial, chatId: id, message, createdAt: at, ...(assistant ? { status: 'done' as const, sessionKey: chats.get(id)?.chat.sessionKey } : {}) }
 }
-chats.set(discussion.id, { chat: discussion, messages: [chatMessage(discussion.id, text('user', '@Sam @pi Let’s build a small weekend planner with a weather card and activity voting.', alice)), chatMessage(discussion.id, text('user', 'Sounds good. Can we make it work on phones?', users[1])), { ...chatMessage(discussion.id, text('assistant', 'The planner is ready and all five tests passed. Try the shared browser, or open the agent session to inspect my commands.'), true), sessionKey: planner.key }] })
+chats.set(discussion.id, { chat: discussion, messages: [chatMessage(discussion.id, text('user', '@Sam @pi Let’s build a small weekend planner with a weather card and activity voting. Start from `weekend-planner/planner.ts` and run the tests on #gpu01.', alice)), chatMessage(discussion.id, text('user', 'Sounds good. Can we make it work on phones?', users[1])), { ...chatMessage(discussion.id, text('assistant', 'The planner is ready and all five tests passed. Try the shared browser, or open the agent session to inspect my commands.'), true), sessionKey: planner.key }] })
 
 const tools = { tools: [{ name: 'read', description: 'Read a workspace file', origin: 'builtin' }, { name: 'bash', description: 'Run shell commands (simulated)', origin: 'builtin' }, { name: 'browser', description: 'Inspect the shared browser', origin: 'extension' }], resources: [{ kind: 'skill', name: 'project-style', scope: 'project', description: 'Keep the planner accessible and mobile-friendly.' }], commands: [] }
 const totals = { calls: 12, input: 24680, output: 4380, cacheRead: 10240, cacheWrite: 2048, reasoning: 512, cost: 0.18 }
@@ -207,6 +207,7 @@ async function handle(url: URL, method: string, body: Record<string, any>): Prom
   if (area === 'mcp') return json({ servers: [], live: true })
   if (area === 'applets' && !id) return json({ applets })
   if (area === 'applets' && id && !action) { const a = applets.find(x => x.id === id || x.slug === id); return a ? json({ applet: a, runs: [] }) : unsupported() }
+  if (area === 'agents' && method === 'GET' && !id) return json({ mine: [], others: [] })
   if (area === 'remote-machines') return json(method === 'GET' ? { machines, keys: [], suggestions: [], canEdit: true } : { machines })
   if (area === 'jobs' && !id) return json({ jobs })
   if (area === 'vault' && id === 'status') return json({ configured: true, reachable: true })

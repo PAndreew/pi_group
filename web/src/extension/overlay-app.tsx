@@ -2,7 +2,7 @@
 // Markdown. It talks to the page side (extension/content.js) over a MessagePort (picks, pinned
 // notes, its size) and to the extension's service worker over a runtime port (asking, the
 // session's live events). Started by overlay.tsx.
-import { Crosshair, GripVertical, PanelRight, Plus, X } from "lucide-react"
+import { Crosshair, GripVertical, Minimize2, PanelRight, Plus, X } from "lucide-react"
 import { type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from "react"
 import { BrowserAsk } from "@/components/browser-ask"
 import { ContextWindowIndicator } from "@/components/context-window-indicator"
@@ -385,13 +385,18 @@ export function Overlay({ page: pagePort, hello }: { page: MessagePort; hello: H
     void chrome.storage.local.set({ everyTabTip: false })
   }
 
-  const answerActions = thread?.key && (
+  const answerActions = (
     <>
-      <button type="button" onClick={openInPanel} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" title="Open this conversation in the side panel" aria-label="Open in the side panel">
-        <PanelRight className="size-4" />
-      </button>
-      <button type="button" onClick={newSession} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" title="Start a new session and open it in Beezy" aria-label="New conversation">
-        <Plus className="size-4" />
+      {thread?.key && <>
+        <button type="button" onClick={openInPanel} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" title="Open this conversation in the side panel" aria-label="Open in the side panel">
+          <PanelRight className="size-4" />
+        </button>
+        <button type="button" onClick={newSession} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" title="Start a new session and open it in Beezy" aria-label="New conversation">
+          <Plus className="size-4" />
+        </button>
+      </>}
+      <button type="button" onClick={() => changeOpen(false)} className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground" title="Minimise to a chat button (Esc)" aria-label="Minimise">
+        <Minimize2 className="size-4" />
       </button>
     </>
   )

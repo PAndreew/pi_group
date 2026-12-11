@@ -1,6 +1,6 @@
 import { FileIcon } from "@react-symbols/icons/utils"
 import type { Element, ElementContent } from "hast"
-import { memo, useContext, useEffect, useState, type ComponentProps } from "react"
+import { memo, useContext, useEffect, useMemo, useState, type ComponentProps } from "react"
 import ReactMarkdown from "react-markdown"
 import rehypeHighlight from "rehype-highlight"
 import rehypeKatex from "rehype-katex"
@@ -16,6 +16,7 @@ import { Chart, LinkPreviewCard } from "@/components/rich-blocks"
 import { SurfaceActionBlock } from "@/components/surface-actions"
 import { api } from "@/lib/api"
 import { inlineFilePath } from "@/lib/attachments"
+import type { MentionNames } from "@/lib/mention-directory"
 import { fileLinkPath } from "@/lib/file-link"
 import { NavContext } from "@/lib/nav"
 import { parseChart, previewUrls } from "@/lib/rich-blocks"
@@ -47,11 +48,52 @@ function fence(node?: Element) {
   return code && language ? { language, source: textOf(code) } : undefined
 }
 
+const FOLDER_TOKEN = /^[^`\s][^`\n]*\/$/
+export const MENTION_CLASS = "wrap-anywhere text-sky-600 dark:text-sky-400"
+/** A mention token: @person or @agent, or #machine, up to trailing punctuation. */
+const MENTION_TOKEN = /(^|[ \t\r\n(])([@#])([^ \t\r\n]+?)(?=[.,;:!?)\]]*(?:[ \t\r\n]|$))/g
+
+/** A rehype plugin: known @ and # mentions in the text become spans styled like the composer's. */
+function rehypeMentions(names: MentionNames) {
+  const kindOf = (trigger: string, name: string) => {
+    const key = name.toLowerCase()
+    if (trigger === "#") return names.machines.has(key) ? "machine" : undefined
+    return names.agents.has(key) ? "agent" : names.people.has(key) ? "person" : undefined
+  }
+  const split = (value: string): ElementContent[] | undefined => {
+    const out: ElementContent[] = []
+    let last = 0
+    for (const m of value.matchAll(MENTION_TOKEN)) {
+      const kind = kindOf(m[2], m[3])
+      if (!kind) continue
+      const from = m.index! + m[1].length
+      if (from > last) out.push({ type: "text", value: value.slice(last, from) })
+      const token = m[2] + m[3]
+      out.push({ type: "element", tagName: "span", properties: { dataInlineMention: kind, className: MENTION_CLASS.split(" ") }, children: [{ type: "text", value: token }] })
+      last = from + token.length
+    }
+    if (!out.length) return undefined
+    if (last < value.length) out.push({ type: "text", value: value.slice(last) })
+    return out
+  }
+  const walk = (node: { children: ElementContent[] }) => {
+    node.children = node.children.flatMap((child) => {
+      if (child.type === "text") return split(child.value) ?? [child]
+      if (child.type === "element" && !["code", "pre", "a"].includes(child.tagName)) walk(child)
+      return [child]
+    })
+  }
+  return () => (tree: { children: ElementContent[] }) => { walk(tree) }
+}
+
 /** Inline values get a copy button; code in fenced blocks stays plain. */
 function MessageCode({ node, mode, ...props }: ComponentProps<"code"> & { node?: Element; mode: MarkdownMode }) {
   const block = useContext(InPre)
-  const path = !block && mode !== "agent" && node ? inlineFilePath(textOf(node)) : undefined
-  if (path) return <FileReference path={path} />
+  const value = !block && mode !== "agent" && node ? textOf(node) : ""
+  const path = value ? inlineFilePath(value) : undefined
+  // Files and folders picked in the composer look as they did there: blue, with the same icon.
+  if (path) return <FileReference path={path} label={value} mention />
+  if (value && FOLDER_TOKEN.test(value)) return <span data-inline-mention="folder" className={MENTION_CLASS} title={value}>{value}</span>
   return block ? <code {...props} /> : <CopyCode {...props} />
 }
 
@@ -72,15 +114,16 @@ function tableColumns(node: unknown): number {
 
 type MarkdownMode = "agent" | "message"
 
-export const Markdown = memo(function Markdown({ text, className, base, mode = "agent" }: { text: string; className?: string; base?: string; mode?: MarkdownMode }) {
+export const Markdown = memo(function Markdown({ text, className, base, mode = "agent", mentions }: { text: string; className?: string; base?: string; mode?: MarkdownMode; mentions?: MentionNames }) {
   const nav = useContext(NavContext)
+  const mentionPlugin = useMemo(() => mentions && mode === "message" ? [rehypeMentions(mentions)] : [], [mentions, mode])
   const files = base !== undefined && nav !== null
   const root = useFsRoot(files)
   return (
     <div className={cn("prose-pi", className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 1000, maxSize: 20 }], [rehypeHighlight, { detect: false, ignoreMissing: true }]]}
+        rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 1000, maxSize: 20 }], [rehypeHighlight, { detect: false, ignoreMissing: true }], ...mentionPlugin]}
         components={{
           // A scroll box around the table so wide tables scroll sideways instead of stretching the bubble.
           // At least ~8rem per column, so many columns scroll rather than squeeze into tall, narrow cells.
