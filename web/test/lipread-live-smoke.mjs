@@ -37,7 +37,7 @@ try {
   await ready.click()
   await page.locator('[data-composer-box] [role="status"]').filter({ hasText: 'Camera permission denied' }).waitFor()
   assert.equal(await page.getByRole('dialog', { name: 'Silent dictation', exact: true }).count(), 0)
-  await page.locator('[data-composer-box] textarea').fill('Normal typing')
+  await page.locator('[data-composer-box] [data-mention-editor]').fill('Normal typing')
   assert.equal(await page.getByRole('button', { name: 'Send', exact: true }).isEnabled(), true)
   await page.goto('about:blank')
   console.log('PASS: no browser model loading, no camera before click, no modal, inline error, normal Send')

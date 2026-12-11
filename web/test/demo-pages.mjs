@@ -34,8 +34,8 @@ try {
     return canvas?.getContext('2d')?.getImageData(0, 0, 1, 1).data[3] === 255
   })
   await toggleBrowser()
-  await page.locator('textarea').fill('What did you build?')
-  await page.locator('textarea').press('Enter')
+  await page.locator('[data-mention-editor]').fill('What did you build?')
+  await page.locator('[data-mention-editor]').press('Enter')
   await page.getByText('This is a scripted demo reply.', { exact: false }).waitFor()
   await page.getByRole('button', { name: /Context window: About 70% remaining/ }).waitFor()
   await page.getByRole('button', { name: 'More', exact: true }).click()

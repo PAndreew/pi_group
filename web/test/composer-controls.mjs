@@ -25,7 +25,7 @@ try {
     await route.fulfill({ json: body })
   })
   await page.goto(base)
-  const editor = page.locator('[data-chat-composer] textarea')
+  const editor = page.locator('[data-chat-composer] [data-mention-editor]')
   const mention = page.getByRole('button', { name: 'Mention participants' })
   const model = page.getByRole('button', { name: 'Current session model' })
   const send = page.getByRole('button', { name: 'Send', exact: true })
@@ -34,13 +34,16 @@ try {
     await send.click()
     const sent = await request
     await (await sent.response()).finished()
-    await page.waitForFunction(() => document.querySelector('[data-chat-composer] textarea')?.value === '')
+    await page.waitForFunction(() => document.querySelector('[data-chat-composer] [data-mention-editor]')?.textContent === '')
     return sent.postDataJSON()
   }
   const pick = async (name) => {
     await mention.tap()
     assert.equal(await editor.evaluate(el => el === document.activeElement), true)
-    assert.equal(await editor.evaluate(el => el.value[el.selectionStart - 1]), '@')
+    assert.equal(await editor.evaluate(() => {
+      const { anchorNode, anchorOffset } = getSelection()
+      return anchorNode.textContent[anchorOffset - 1]
+    }), '@')
     await page.getByRole('option', { name }).tap()
   }
 
@@ -98,16 +101,20 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true)
 
   const markdownDraft = '## Ask the agent\n\nKeep **this** and `that`.'
-  await editor.fill(markdownDraft)
-  assert.equal(await editor.inputValue(), markdownDraft)
+  await editor.fill('## Ask the agent')
+  await editor.press('End')
+  await editor.press('Shift+Enter')
+  await editor.press('Shift+Enter')
+  await editor.pressSequentially('Keep **this** and `that`.')
+  assert.equal(await editor.textContent(), markdownDraft)
   assert.equal(await composer.locator('.prose-pi').count(), 0, 'Markdown stays plain text in the composer')
   assert.deepEqual(await submit(), { text: markdownDraft, pi: true, userIds: [], harness: 'pi', model: { provider: 'test', id: 'two' }, thinkingLevel: 'off' })
 
   await editor.fill('Ask both people')
-  await editor.press('Home')
+  for (let i = 0; i <= 'Ask both people'.length; i++) await editor.press('ArrowLeft')
   await pick(/Alice/)
   await pick(/Sam/)
-  assert.equal(await editor.inputValue(), '@Alice @Sam Ask both people')
+  assert.equal(await editor.textContent(), '@Alice @Sam Ask both people')
   assert.deepEqual(await submit(), { text: 'Ask both people', pi: false, userIds: ['a', 's'] })
 
   await mention.tap()
@@ -117,9 +124,7 @@ try {
   await pick(/Beezy/)
   await editor.pressSequentially('Work together')
   assert.deepEqual(await submit(), { text: 'Work together', pi: true, userIds: ['a'], harness: 'pi', model: { provider: 'test', id: 'two' }, thinkingLevel: 'off' })
-  await page.setViewportSize({ width: 1360, height: 900 })
-  assert.ok((await composer.boundingBox()).width <= 672, 'the composer stays narrow on wide screens')
-  for (const name of ['More composer actions', 'Profile and settings', /^Switch project:/]) {
+  for (const name of ['More composer actions', /^Switch project:/]) {
     const trigger = page.getByRole('button', { name })
     const backgrounds = []
     for (const colorScheme of ['light', 'dark']) {

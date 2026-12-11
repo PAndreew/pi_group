@@ -1,6 +1,6 @@
 import { useLocale } from "@/lib/i18n"
 import { Bot, File, Folder, Monitor } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { AuthorAvatar } from "@/components/author-avatar"
 import { BeezyLogo } from "@/components/beezy-logo"
@@ -8,7 +8,8 @@ import { StatusDot } from "@/components/remote-machines-dialog"
 import { ComposerBox } from "@/components/composer-box"
 import { SuggestionDropup } from "@/components/suggestion-dropup"
 import { SuggestionHeader } from "@/components/suggestion-header"
-import { Textarea } from "@/components/ui/textarea"
+import { MentionEditor, setMentionSelection, type InlineMention } from "@/components/mention-editor"
+import type { EditorView } from "prosemirror-view"
 import { DraftVaultDialog } from "@/components/vault-dialog"
 import { useDraftSecretGuard } from "@/hooks/use-draft-secret-guard"
 import { useSilentDictation } from "@/hooks/use-silent-dictation"
@@ -151,7 +152,9 @@ export function MentionComposer({
     const timer = window.setInterval(() => setHint((current) => (current + 1) % hintCount), HINT_INTERVAL_MS)
     return () => window.clearInterval(timer)
   }, [showHints, hintCount])
-  const input = useRef<HTMLTextAreaElement>(null)
+  const input = useRef<EditorView>(null)
+  const [pickedMentions, setPickedMentions] = useState<InlineMention[]>([])
+  const inlineMentions = useMemo(() => selectedFolder ? [...pickedMentions, { text: folderToken(selectedFolder), kind: "folder" as const }] : pickedMentions, [pickedMentions, selectedFolder])
   const submitting = useRef(false)
   const guard = useDraftSecretGuard(value, onChange)
   const dictation = useSilentDictation((text) => {
@@ -236,21 +239,38 @@ export function MentionComposer({
     setToken(tokenAt(next, caret))
   }
 
-  const addMention = () => {
+  const pointerSelection = useRef<{ from: number; to: number }>(undefined)
+  const selectionAtEditor = (el: EditorView) => {
+    let { from, to } = el.state.selection
+    // A pointer press can follow a caret move before the selectionchange event is delivered.
+    const selection = el.dom.ownerDocument.getSelection()
+    if (selection?.rangeCount) {
+      const range = selection.getRangeAt(0)
+      if (el.dom.contains(range.commonAncestorContainer)) {
+        from = el.posAtDOM(range.startContainer, range.startOffset)
+        to = el.posAtDOM(range.endContainer, range.endOffset)
+      }
+    }
+    return { from, to }
+  }
+  const addMention = (event: React.MouseEvent<HTMLButtonElement>) => {
     const el = input.current
     if (!el) return
-    const left = value.slice(0, el.selectionStart)
-    const right = value.slice(el.selectionEnd)
+    const { from, to } = (event.detail ? pointerSelection.current : undefined) ?? selectionAtEditor(el)
+    pointerSelection.current = undefined
+    const left = value.slice(0, from)
+    const right = value.slice(to)
     const before = left + (left && !/\s$/.test(left) ? " " : "") + "@"
     const next = before + (right && !/^\s/.test(right) ? " " : "") + right
-    el.focus({ preventScroll: true })
+    el.focus()
     flushSync(() => sync(next, before.length))
-    el.setSelectionRange(before.length, before.length)
+    setMentionSelection(el, before.length)
   }
 
   const pick = (s: Suggestion) => {
     if (!token) return
-    const caret = input.current?.selectionStart ?? value.length
+    const view = input.current
+    const caret = view?.state.selection.from ?? value.length
     const insert =
       s.kind === "pi"
         ? "@pi "
@@ -269,8 +289,13 @@ export function MentionComposer({
     const next = before + insert + after.replace(/^ /, "")
     const at = before.length + insert.length
     // Commit the new value before restoring the caret, within the original gesture.
-    if (document.activeElement !== input.current) input.current?.focus({ preventScroll: true })
+    if (view && !view.hasFocus()) view.focus()
     flushSync(() => {
+      if (s.kind !== "skill" && s.kind !== "folder") {
+        const kind = s.kind === "pi" ? "agent" : s.kind === "path" ? s.type === "dir" ? "folder" : "file" : s.kind
+        const text = insert.trimEnd()
+        setPickedMentions((current) => current.some((item) => item.text === text) ? current : [...current, { kind, text }])
+      }
       if (s.kind === "agent") setPickedAgents((current) => current.some((a) => a.agentId === s.agent.agentId) ? current : [...current, s.agent])
       if (s.kind === "folder") {
         folderSelection?.onChange(s.path)
@@ -278,7 +303,7 @@ export function MentionComposer({
       } else onChange(next)
       setToken(undefined)
     })
-    input.current?.setSelectionRange(at, at)
+    if (view) setMentionSelection(view, at)
   }
 
   const message = withoutFolderToken(value, selectedFolder)
@@ -373,53 +398,46 @@ export function MentionComposer({
     </>
   )
   const editor = (
-    <div className="min-w-0 flex-1 px-1 text-base md:text-sm">
-      <Textarea
-        ref={input}
-        value={value}
-        aria-label={tr("composer.placeholder")}
-        placeholder={tr(PLACEHOLDER_HINTS[showHints ? hint % hintCount : 0])}
-        rows={1}
-        spellCheck={false}
-        autoComplete="off"
-        className="max-h-48 min-h-10 w-full min-w-0 resize-none border-0 px-0 py-2 leading-6 shadow-none focus-visible:ring-0 lg:min-h-8 lg:py-1"
-        onChange={(e) => sync(e.target.value, e.target.selectionStart)}
-        onSelect={(e) => setToken(tokenAt(e.currentTarget.value, e.currentTarget.selectionStart))}
-        onBlur={() => setToken(undefined)}
-        onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing) return
-          if (open) {
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-              e.preventDefault()
-              const next = (index + (e.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length
-              setIndex(next)
-              e.currentTarget.closest("[data-composer-box]")?.querySelectorAll('[data-suggestions][data-state="open"] [role="option"]')[next]?.scrollIntoView({ block: "nearest" })
-              return
-            }
-            if (e.key === "Enter" || e.key === "Tab") {
-              e.preventDefault()
-              pick(suggestions[index] ?? suggestions[0])
-              return
-            }
-            if (e.key === "Escape") {
-              e.preventDefault()
-              setToken(undefined)
-              return
-            }
+    <MentionEditor
+      editor={input}
+      value={value}
+      mentions={inlineMentions}
+      label={tr("composer.placeholder")}
+      placeholder={tr(PLACEHOLDER_HINTS[showHints ? hint % hintCount : 0])}
+      onChange={sync}
+      onSelect={(text, caret) => setToken(tokenAt(text, caret))}
+      onBlur={() => setToken(undefined)}
+      onKeyDown={(e, view) => {
+        if (open) {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            const next = (index + (e.key === "ArrowDown" ? 1 : suggestions.length - 1)) % suggestions.length
+            setIndex(next)
+            view.dom.closest("[data-composer-box]")?.querySelectorAll('[data-suggestions][data-state="open"] [role="option"]')[next]?.scrollIntoView({ block: "nearest" })
+            return true
           }
-          if (e.key === "Enter" && !e.shiftKey && (hash !== "session" || !window.matchMedia("(pointer: coarse)").matches)) {
-            e.preventDefault()
-            void submit()
+          if (e.key === "Enter" || e.key === "Tab") {
+            pick(suggestions[index] ?? suggestions[0])
+            return true
           }
-        }}
-      />
-    </div>
+          if (e.key === "Escape") {
+            setToken(undefined)
+            return true
+          }
+        }
+        if (e.key === "Enter" && !e.shiftKey && (hash !== "session" || !window.matchMedia("(pointer: coarse)").matches)) {
+          void submit()
+          return true
+        }
+        return false
+      }}
+    />
   )
 
   return (
     <>
     <ComposerBox
       onMention={addMention}
+      onMentionPointerDown={() => { if (input.current) pointerSelection.current = selectionAtEditor(input.current) }}
       controls={controls}
       editor={editor}
       onDictate={editing ? undefined : dictation.click}

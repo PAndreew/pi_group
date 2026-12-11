@@ -131,7 +131,7 @@ try {
     const navigation = page.getByRole('dialog', { name: 'Menu' })
     if (await navigation.isVisible()) await navigation.getByRole('button', { name: 'Close', exact: true }).click()
   }
-  const editor = page.locator('[data-chat-composer] textarea')
+  const editor = page.locator('[data-chat-composer] [data-mention-editor]')
   const editorLabel = 'Message Beezy'
   await page.getByRole('textbox', { name: editorLabel, exact: true }).waitFor()
   const dropup = page.locator('[data-suggestions]')
@@ -147,7 +147,7 @@ try {
   await editor.fill('$src')
   await dropup.getByText('Choose folder', { exact: true }).waitFor()
   await dropup.getByRole('option', { name: '/my project/src' }).tap()
-  assert.equal(await editor.inputValue(), '`my project/src/` ', 'group chat also inserts a path with $')
+  assert.equal(await editor.textContent(), '`my project/src/` ', 'group chat also inserts a path with $')
   await editor.fill('')
   for (const width of [320, 390, 1024, 390]) {
     await page.setViewportSize({ width, height: 844 })
@@ -201,7 +201,7 @@ try {
   assert.equal(await editor.evaluate(el => el === document.activeElement), true)
   await editor.fill('My question')
   await page.getByRole('button', { name: 'Cancel reply' }).click()
-  assert.equal(await editor.inputValue(), 'My question')
+  assert.equal(await editor.textContent(), 'My question')
   await page.getByRole('button', { name: 'Reply to message', exact: true }).nth(1).click()
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await page.waitForFunction(() => !document.querySelector('[aria-label="Reply preview"]'))
@@ -216,7 +216,7 @@ try {
   }
   await editor.pressSequentially('Come chat')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await page.waitForFunction(() => document.querySelector('[data-chat-composer] textarea')?.value === '')
+  await page.waitForFunction(() => document.querySelector('[data-chat-composer] [data-mention-editor]')?.textContent === '')
   assert.equal(sent, '@Alice @Sam Come chat', 'a group message only invokes Beezy when addressed')
   for (const height of [420, 844, 390]) {
     await page.setViewportSize({ width: 390, height })
@@ -242,11 +242,11 @@ try {
   await editor.fill('$src')
   await dropup.getByText('Choose folder', { exact: true }).waitFor()
   await dropup.getByRole('option', { name: '/my project/src' }).tap()
-  assert.equal(await editor.inputValue(), '`my project/src/` ', 'session inserts the folder inline')
+  assert.equal(await editor.textContent(), '`my project/src/` ', 'session inserts the folder inline')
   await editor.fill('')
   await page.getByRole('button', { name: 'Reply to message', exact: true }).last().click()
   await page.getByRole('region', { name: 'Reply preview' }).waitFor()
-  await page.locator('[data-chat-composer] textarea').fill('Session follow-up')
+  await page.locator('[data-chat-composer] [data-mention-editor]').fill('Session follow-up')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await page.waitForFunction(() => !document.querySelector('[aria-label="Reply preview"]'))
   assert.equal(sent, 'Replying to Beezy:\n> Session assistant answer\n\nSession follow-up')
@@ -256,7 +256,7 @@ try {
     await page.getByRole('option', { name }).tap()
   }
   await editor.pressSequentially('Join this session')
-  assert.equal(await editor.inputValue(), '@pi @Alice @Sam Join this session')
+  assert.equal(await editor.textContent(), '@pi @Alice @Sam Join this session')
   const verifyShare = (accept) => async (dialog) => {
     assert.match(dialog.message(), /@Alice, @Sam.*read the entire session/)
     await (accept ? dialog.accept() : dialog.dismiss())
@@ -264,10 +264,10 @@ try {
   page.once('dialog', verifyShare(false))
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   assert.equal(invited, undefined)
-  assert.equal(await editor.inputValue(), '@pi @Alice @Sam Join this session')
+  assert.equal(await editor.textContent(), '@pi @Alice @Sam Join this session')
   page.once('dialog', verifyShare(true))
   await page.getByRole('button', { name: 'Send', exact: true }).click()
-  await page.waitForFunction(() => document.querySelector('[data-chat-composer] textarea')?.value === '')
+  await page.waitForFunction(() => document.querySelector('[data-chat-composer] [data-mention-editor]')?.textContent === '')
   assert.deepEqual(invited, ['a', 's'])
   assert.equal(sent, '@pi @Alice @Sam Join this session')
   await page.goto(`${base}/#s=pending-session`)

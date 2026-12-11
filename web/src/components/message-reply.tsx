@@ -6,7 +6,7 @@ import { findReplySource, parseReply, type ReplyTarget } from "@/lib/reply"
 import { cn } from "@/lib/utils"
 
 export function focusComposer() {
-  requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("[data-chat-composer] textarea")?.focus({ preventScroll: true }))
+  requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-chat-composer] [data-mention-editor]")?.focus({ preventScroll: true }))
 }
 
 export function selectReply(setReply: (reply: ReplyTarget) => void, reply: ReplyTarget) {

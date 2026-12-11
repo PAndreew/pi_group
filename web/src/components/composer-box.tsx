@@ -40,6 +40,7 @@ export function ComposerBox({
   children,
   editor,
   onMention,
+  onMentionPointerDown,
   controls,
   onSend,
   canSend,
@@ -52,7 +53,8 @@ export function ComposerBox({
 }: {
   children: React.ReactNode
   editor: React.ReactNode
-  onMention: () => void
+  onMention: (event: React.MouseEvent<HTMLButtonElement>) => void
+  onMentionPointerDown?: () => void
   controls?: React.ReactNode
   onSend: () => void
   onDictate?: () => void
@@ -90,7 +92,7 @@ export function ComposerBox({
       <div className="flex items-end gap-1 p-1.5">
         {controls}
         {editor}
-        <button type="button" className="composer-icon grid size-10 shrink-0 place-items-center rounded-full hover:bg-accent focus-visible:ring-2 disabled:opacity-50 lg:size-8" aria-label={t("composer.mention")} title={t("composer.mention")} disabled={sending} onPointerDown={(e) => e.preventDefault()} onClick={onMention}>
+        <button type="button" className="composer-icon grid size-10 shrink-0 place-items-center rounded-full hover:bg-accent focus-visible:ring-2 disabled:opacity-50 lg:size-8" aria-label={t("composer.mention")} title={t("composer.mention")} disabled={sending} onPointerDown={(e) => { onMentionPointerDown?.(); e.preventDefault() }} onClick={onMention}>
           <AtSign className={ICON} />
         </button>
         <Button className={`${dictate ? recording ? "bg-transparent text-red-500 hover:bg-red-500/10 hover:text-red-500" : "bg-transparent text-blue-500 hover:bg-blue-500/10 hover:text-blue-500" : "composer-send"} size-10 shrink-0 rounded-full disabled:opacity-35 lg:size-8 [&_svg]:size-[22px] lg:[&_svg]:size-[18px]`} size="icon" onClick={dictate ? onDictate : onStop ?? onSend} disabled={preparing || (!dictate && !onStop && (sending || !canSend))} aria-label={label} title={dictationHint || label} data-dictation-state={dictate ? dictationPhase : undefined}>

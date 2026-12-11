@@ -43,7 +43,7 @@ try {
     }
   })
   await page.goto(process.env.TEST_URL || 'http://127.0.0.1:5173')
-  const composer = page.locator('[data-composer-box] textarea')
+  const composer = page.locator('[data-composer-box] [data-mention-editor]')
   const hint = page.locator('[data-composer-box] [role="status"]')
   const dictate = page.getByRole('button', { name: 'Silent dictation', exact: true })
   const stop = page.getByRole('button', { name: 'Stop silent dictation', exact: true })
@@ -63,7 +63,7 @@ try {
   assert.equal(await send.isEnabled(), true)
   assert.equal(await page.evaluate(() => window.testCameraTrack.readyState), 'ended')
   await composer.fill(''); await dictate.click(); await stop.waitFor(); await page.waitForTimeout(650); await stop.click()
-  await page.waitForFunction(() => document.querySelector('[data-composer-box] textarea')?.value === 'HELLO THERE')
+  await page.waitForFunction(() => document.querySelector('[data-composer-box] [data-mention-editor]')?.textContent === 'HELLO THERE')
   assert.equal(await send.isEnabled(), true)
   assert.match(await hint.innerText(), /Review your draft/)
   assert.equal(await page.evaluate(() => window.testCameraTrack.readyState), 'ended')
@@ -72,7 +72,7 @@ try {
   await dictate.click(); await stop.waitFor(); await page.waitForTimeout(650); await stop.click()
   await heldRequest
   await composer.fill('Do not overwrite me'); releaseHeld(); await page.waitForTimeout(100)
-  assert.equal(await composer.inputValue(), 'Do not overwrite me')
+  assert.equal(await composer.textContent(), 'Do not overwrite me')
   assert.equal(await send.isEnabled(), true)
   assert.equal(await page.evaluate(() => window.workerCount), 0)
   assert.deepEqual(modelRequests, [])

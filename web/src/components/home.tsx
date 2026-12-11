@@ -93,9 +93,7 @@ export function Home({ selectSessions, creatingSession, listInSidebar }: { selec
                   setSelectedFolder(f)
                   setText((draft) => `${folderToken(f)} ${withoutFolderToken(draft, selectedFolder)}`)
                   requestAnimationFrame(() => {
-                    const input = document.querySelector<HTMLTextAreaElement>("[data-composer-box] textarea")
-                    input?.focus()
-                    input?.setSelectionRange(input.value.length, input.value.length)
+                    document.querySelector<HTMLElement>("[data-composer-box] [data-mention-editor]")?.focus({ preventScroll: true })
                   })
                 }}
                 className="flex min-w-0 max-w-[40%] shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground data-[active=true]:border-primary data-[active=true]:text-foreground"

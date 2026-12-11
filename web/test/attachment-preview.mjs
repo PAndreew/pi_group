@@ -26,7 +26,7 @@ try {
   const base = process.env.TEST_URL || 'http://127.0.0.1:5173'
   const composer = page.locator('[data-chat-composer]')
   const fileInput = composer.locator('input[type="file"][multiple]')
-  const editor = composer.locator('textarea')
+  const editor = composer.locator('[data-mention-editor]')
   const send = composer.getByRole('button', { name: 'Send', exact: true })
   const image = { name: 'sample.png', mimeType: 'image/png', buffer: png }
   const sheet = { name: 'report.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.from('test') }
@@ -37,7 +37,7 @@ try {
   await page.goto(`${base}/#s=s`)
   await fileInput.setInputFiles(image)
   await thumb.waitFor()
-  assert.equal(await editor.inputValue(), '')
+  assert.equal(await editor.textContent(), '')
   assert.ok(await send.isEnabled())
   await removeImage.click()
   assert.equal(await thumb.count(), 0)
@@ -49,7 +49,7 @@ try {
     await thumb.waitFor()
     await removeSheet.waitFor()
     await composer.locator('.file-icon').last().waitFor()
-    assert.equal(await editor.inputValue(), '', 'upload never writes a path into the editor')
+    assert.equal(await editor.textContent(), '', 'upload never writes a path into the editor')
     assert.equal(await composer.locator('.prose-pi').count(), 0, 'upload does not create a Markdown preview')
     await removeImage.click()
     assert.equal(await thumb.count(), 0)
