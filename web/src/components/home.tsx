@@ -6,7 +6,7 @@ import { BeezyLogo } from "@/components/beezy-logo"
 import { ChatList } from "@/components/chat-list"
 import { ComposerControls, type ComposerConfig } from "@/components/composer-controls"
 import { ComposerTools } from "@/components/composer-tools"
-import { MentionComposer } from "@/components/mention-composer"
+import { folderToken, MentionComposer, withoutFolderToken } from "@/components/mention-composer"
 import { useAuth } from "@/hooks/use-auth"
 import { useOverlayOpen } from "@/hooks/use-overlay-open"
 import { appendFileReferences, uploadDir } from "@/lib/attachments"
@@ -91,7 +91,12 @@ export function Home({ selectSessions, creatingSession, listInSidebar }: { selec
                 data-active={folder === f}
                 onClick={() => {
                   setSelectedFolder(f)
-                  requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("[data-composer-box] textarea")?.focus())
+                  setText((draft) => `${folderToken(f)} ${withoutFolderToken(draft, selectedFolder)}`)
+                  requestAnimationFrame(() => {
+                    const input = document.querySelector<HTMLTextAreaElement>("[data-composer-box] textarea")
+                    input?.focus()
+                    input?.setSelectionRange(input.value.length, input.value.length)
+                  })
                 }}
                 className="flex min-w-0 max-w-[40%] shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground data-[active=true]:border-primary data-[active=true]:text-foreground"
               >

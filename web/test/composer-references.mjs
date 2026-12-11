@@ -4,78 +4,39 @@ import { chromium } from 'playwright'
 const browser = await chromium.launch()
 try {
   for (const session of [false, true]) {
-    const page = await browser.newPage(session ? {} : { viewport: { width: 390, height: 500 }, isMobile: true, hasTouch: true })
+    const page = await browser.newPage({ viewport: { width: 320, height: 500 }, isMobile: !session, hasTouch: !session })
     page.setDefaultTimeout(6000)
-    const machines = ['gpu', 'build'].map(name => ({ id: name, name, host: `${name}.example.test`, status: { state: 'online' } }))
-    await page.route('**/api/**', route => route.fulfill({ json: { users: [], folders: ['work/docs'], machines } }))
+    const machines = [{ id: 'gpu', name: 'gpu', host: 'gpu.example.test', status: { state: 'online' } }]
+    const entries = [{ path: 'work docs/src', type: 'dir' }, { path: 'work docs/notes.md', type: 'file' }]
+    await page.route('**/api/**', route => route.fulfill({ json: { users: [{ id: '1', username: 'Alice' }], mine: [{ id: '2', nickname: 'Agent One' }], others: [], entries, machines } }))
     await page.goto(`${process.env.TEST_URL || 'http://127.0.0.1:5173'}/test/fixtures/folder-composer.html${session ? '?session' : ''}`)
     const input = page.locator('textarea')
-    const checkReference = async (label, icon, name) => {
-      const button = page.getByRole('button', { name: label, exact: true })
-      await button.waitFor()
-      assert.equal(await button.locator('span').textContent(), name)
-      assert.equal(await button.locator(`svg.lucide-${icon}`).count(), 1)
-      assert.equal(await button.locator('svg.lucide-trash-2').count(), 1)
-      const style = await button.evaluate(el => {
-        const { backgroundColor, borderTopWidth, fontSize, fontWeight, color } = getComputedStyle(el)
-        return { backgroundColor, borderTopWidth, fontSize, fontWeight, color }
-      })
-      assert.equal(style.backgroundColor, 'rgba(0, 0, 0, 0)')
-      assert.equal(style.borderTopWidth, '0px')
-      assert.equal(style.fontSize, await input.evaluate(el => getComputedStyle(el).fontSize))
-      assert.equal(style.fontWeight, '400')
-      assert.equal(style.color, await page.locator('[data-composer-box]').evaluate(el => {
-        const sample = document.createElement('span')
-        sample.className = 'text-sky-600'
-        el.append(sample)
-        const color = getComputedStyle(sample).color
-        sample.remove()
-        return color
-      }))
-      return button
+    const insert = async (before, token, after, label, expected, key) => {
+      await input.fill(`${before}${after}`)
+      await input.press('End')
+      for (let i = 0; i < after.length; i++) await input.press('ArrowLeft')
+      await input.pressSequentially(token)
+      const option = page.getByRole('option').filter({ hasText: label })
+      await option.waitFor()
+      if (key) await input.press(key)
+      else await option.click()
+      assert.equal(await input.inputValue(), expected)
+      assert.equal(await input.evaluate(el => el.selectionStart), expected.length - after.length + 1)
     }
-    const inline = (reference) => reference.evaluate((button) => {
-      const textarea = button.closest('[data-composer-box]').querySelector('textarea')
-      const style = getComputedStyle(textarea)
-      const textTop = textarea.getBoundingClientRect().top + parseFloat(style.paddingTop)
-      return Math.abs(button.getBoundingClientRect().top - textTop) < 2 && parseFloat(style.textIndent) > 0
-    })
-    let folder
-    if (!session) {
-      await input.fill('$work')
-      await page.getByRole('option').getByText('/work/docs', { exact: true }).click()
-      folder = await checkReference('Remove folder work/docs', 'folder', 'work/docs')
-      assert.ok(await inline(folder), 'folder stays beside the first line')
-    }
-    await input.fill('#gp')
-    await page.getByRole('option').getByText('#gpu', { exact: true }).waitFor()
-    await input.press('Enter')
-    const gpu = await checkReference('Remove machine gpu', 'monitor', 'gpu')
-    assert.equal(await input.inputValue(), '')
-    assert.ok(await inline(gpu), 'machine shares the first line when there is room')
-    if (folder) {
-      assert.ok(await inline(folder), 'folder and machine fit together')
-      await page.setViewportSize({ width: 260, height: 500 })
-      await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('textarea')).textIndent) === 0)
-      const folderBox = await folder.boundingBox(), inputBox = await input.boundingBox()
-      assert.ok(folderBox.y + folderBox.height <= inputBox.y, 'references wrap above the input when there is not enough room')
-      await page.setViewportSize({ width: 390, height: 500 })
-      await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector('textarea')).textIndent) > 0)
-      assert.ok(await inline(gpu), 'references rejoin the draft line when resized back')
-      await folder.click()
-      await folder.waitFor({ state: 'detached' })
-    }
-    await input.fill('Check status #bu')
-    await page.getByRole('option').getByText('#build', { exact: true }).click()
-    const build = await checkReference('Remove machine build', 'monitor', 'build')
-    await gpu.click()
-    assert.equal(await input.inputValue(), 'Check status ')
-    assert.equal(await input.evaluate(el => document.activeElement === el), true)
+    await insert('Check ', '#gp', ' now', '#gpu', 'Check #gpu now', 'Enter')
+    await input.press('Home')
+    await input.press('Shift+End')
+    await input.press('Backspace')
+    assert.equal(await input.inputValue(), '', 'machine reference is part of the editable text')
+    await insert('Ask ', '@Ali', ' now', 'Alice', 'Ask @Alice now')
+    await insert('Ask ', '@Agent', ' now', 'Agent One', 'Ask @Agent\u00a0One now')
+    await insert('Open ', '$notes', ' now', '/work docs/notes.md', 'Open `work docs/notes.md` now')
+    const folder = session ? '`work docs/src/`' : '$work\u00a0docs/src'
+    await insert('Check ', '$src', ' now', '/work docs/src', `Check ${folder} now`)
     await page.getByRole('button', { name: 'Send', exact: true }).click()
-    await build.waitFor({ state: 'detached' })
-    assert.match(await page.locator('[data-sent]').textContent(), /#build\s+Check status/)
-    assert.doesNotMatch(await page.locator('[data-sent]').textContent(), /#gpu/)
+    await page.waitForFunction(() => document.querySelector('textarea').value === '')
+    assert.equal((await page.locator('[data-sent]').textContent()).trim(), session ? 'Check work docs/src/ now' : 'Check now')
     await page.close()
   }
-  console.log('PASS: folder and machine references use blue text and icons; machine removal preserves the draft and remaining reference')
+  console.log('PASS: machines, files, folders, people and agents are inserted inline at the caret')
 } finally { await browser.close() }

@@ -84,7 +84,7 @@ function StepBody({ step }: { step: Step }) {
     case "summary":
       return <Markdown text={step.text ?? ""} />
     case "error":
-      return <div className="text-sm whitespace-pre-wrap text-destructive">{step.text}</div>
+      return <div className="min-w-0 text-sm whitespace-pre-wrap wrap-anywhere text-destructive">{step.text}</div>
     case "bash":
       return (
         <div className="space-y-4">

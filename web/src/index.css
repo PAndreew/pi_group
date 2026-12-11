@@ -385,6 +385,7 @@ html[data-editing] body { padding-bottom: 0; }
   padding-right: 8px;
 }
 [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-description] { color: inherit; }
+[data-sonner-toast][data-type='error'] [data-content] { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
 [data-sonner-toaster] [data-sonner-toast]:not(:has([data-icon]))::before {
   content: '✓';
   color: #16a34a;

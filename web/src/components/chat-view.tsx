@@ -75,8 +75,9 @@ function PiMessage({ m, folder, onWatch, children, actions }: { m: ChatMessage; 
         {buzzing && <div className="agent-message w-fit rounded-3xl px-4 py-2.5"><BusyBee /></div>}
         <div className={cn("grid min-w-0 grid-cols-1 gap-1", !buzzing && "agent-message agent-bubble rounded-3xl px-4 py-2.5")}>
           {buzzing ? null : m.status === "error" ? (
-            <span className="flex items-start gap-1.5 text-sm text-destructive">
-              <TriangleAlert className="mt-0.5 size-3.5 shrink-0" /> {text || tr("message.runFailed")}
+            <span className="flex min-w-0 items-start gap-1.5 text-sm text-destructive">
+              <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+              <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">{text || tr("message.runFailed")}</span>
             </span>
           ) : m.status === "aborted" ? (
             <span className="text-sm text-muted-foreground">{tr("message.stopped")}</span>

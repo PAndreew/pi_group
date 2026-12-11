@@ -20,7 +20,8 @@ try {
   const longUrl = `https://example.com/${'a'.repeat(180)}`
   messages[52].message.content[0].text = longUrl
   const waiting = { ...messages[59], id: 61, status: 'working', sessionKey: 'pending-chat', message: { role: 'assistant', content: [], timestamp: 1700000100000 } }
-  messages.push(waiting)
+  const longError = `Provider failed:\n${'request_id_'.repeat(90)}`
+  messages.push(waiting, { ...waiting, id: 62, status: 'error', sessionKey: undefined, message: { role: 'assistant', content: [{ type: 'text', text: longError }] } })
   // Keep the real SSE state reducer but inject later events without waiting for a reconnect.
   await page.addInitScript(({ userMessage, pendingAt }) => {
     const sources = new Map()
@@ -106,13 +107,18 @@ try {
     else if (path === '/api/harnesses') body = { harnesses: [{ id: 'pi', ok: true }] }
     else if (path.endsWith('/watches')) body = { watches: [] }
     else if (path === '/api/applets') body = { applets: [] }
-    else if (path.includes('/sessions/active')) body = { sessions: [] }
+    else if (path === '/api/sessions/active') body = { sessions: [{ ...session, running: true }] }
     else if (path.includes('/tools')) body = { tools: [], commands: [], resources: [] }
     else if (path.includes('/interactions')) body = { interactions: [] }
     else if (path.includes('/models')) body = { models: [] }
     await route.fulfill({ json: body })
   })
   await page.goto(base)
+  const status = page.locator('header').getByRole('button', { name: /Running sessions: 1 running/i })
+  const badge = status.locator(':scope > span').filter({ hasText: /^1$/ })
+  await badge.waitFor()
+  const buttonBox = await status.boundingBox(), badgeBox = await badge.boundingBox()
+  assert.ok(badgeBox.x + badgeBox.width / 2 > buttonBox.x + buttonBox.width / 2 && badgeBox.y + badgeBox.height / 2 > buttonBox.y + buttonBox.height / 2, 'running count sits at the bottom right of the avatar')
   for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 })
     await page.getByRole('button', { name: 'Open navigation' }).click()
@@ -132,7 +138,7 @@ try {
   await editor.fill('$src')
   await dropup.getByText('Choose folder', { exact: true }).waitFor()
   await dropup.getByRole('option', { name: '/my project/src' }).tap()
-  await editor.fill('Check /tmp and $50')
+  await editor.pressSequentially('Check /tmp and $50')
   await page.getByRole('button', { name: 'Send', exact: true }).click()
   await page.getByText('Assistant answer 59:', { exact: false }).waitFor()
   assert.equal(started.folder, 'my project/src', 'chosen folder is sent separately from the text')
@@ -146,6 +152,10 @@ try {
   for (const width of [320, 390, 1024, 390]) {
     await page.setViewportSize({ width, height: 844 })
     await checkMessageOverflow(2)
+    assert.ok(await page.getByText(longError, { exact: true }).evaluate(el => {
+      const bubble = el.closest('.agent-message')
+      return bubble.scrollWidth <= bubble.clientWidth + 1 && el.scrollWidth <= el.clientWidth + 1
+    }), 'long provider errors wrap inside the chat bubble')
     const link = page.getByRole('link', { name: longUrl, exact: true })
     assert.ok(await link.evaluate(el => {
       const bubble = el.closest('.human-bubble')
@@ -231,9 +241,9 @@ try {
   assert.equal(await editor.getAttribute('aria-label'), editorLabel, 'session uses the same editor label as home')
   await editor.fill('$src')
   await dropup.getByText('Choose folder', { exact: true }).waitFor()
-  await dropup.getByRole('button', { name: '/my project/src' }).tap()
-  await page.getByRole('button', { name: 'Remove my project/src/' }).waitFor()
-  await page.getByRole('button', { name: 'Remove my project/src/' }).tap()
+  await dropup.getByRole('option', { name: '/my project/src' }).tap()
+  assert.equal(await editor.inputValue(), '`my project/src/` ', 'session inserts the folder inline')
+  await editor.fill('')
   await page.getByRole('button', { name: 'Reply to message', exact: true }).last().click()
   await page.getByRole('region', { name: 'Reply preview' }).waitFor()
   await page.locator('[data-chat-composer] textarea').fill('Session follow-up')
@@ -264,30 +274,37 @@ try {
   await checkBusyBee('pending-session', `Session answer has started streaming\n\n${wideAnswer}`)
   await checkMessageOverflow(1)
 
-  const profile = page.locator('header').getByRole('button', { name: 'Profile and settings' })
+  await page.evaluate((text) => window.emitSession('pending-session', { type: 'notify', level: 'error', text }), longError)
+  const toast = page.locator('[data-sonner-toast][data-type="error"][data-front="true"]').getByText(longError, { exact: true })
+  await toast.waitFor()
+  assert.ok(await toast.evaluate(el => {
+    const banner = el.closest('[data-sonner-toast]')
+    return banner.scrollWidth <= banner.clientWidth + 1 && el.scrollWidth <= el.clientWidth + 1
+  }), 'long errors during an active run wrap inside the toast')
+  const errorToasts = page.locator('[data-sonner-toast][data-type="error"]')
+  await errorToasts.locator('[data-close-button]').evaluateAll(buttons => buttons.forEach(button => button.click()))
+  await errorToasts.first().waitFor({ state: 'hidden' })
+  const profile = page.getByRole('button', { name: 'Profile and settings' })
+  await page.getByRole('button', { name: 'Open navigation' }).tap()
   await profile.tap()
   await page.getByRole('menuitem', { name: 'Language' }).tap()
   await page.getByRole('menuitemradio', { name: 'Magyar' }).tap()
   await page.getByRole('button', { name: 'Profil és beállítások' }).waitFor()
   assert.equal(await page.locator('html').getAttribute('lang'), 'hu')
+  await page.getByRole('dialog', { name: 'Menü' }).getByRole('button', { name: 'Bezárás', exact: true }).tap()
   await page.getByRole('textbox', { name: 'Írj Beezynek', exact: true }).waitFor()
   // Localized controls and dialogs update immediately, without translating conversation content.
-  await page.getByRole('button', { name: 'Menü megnyitása' }).tap()
   const menu = page.getByRole('dialog', { name: 'Menü' })
+  if (!await menu.isVisible()) await page.getByRole('button', { name: 'Menü megnyitása' }).tap()
   await menu.getByRole('button', { name: 'Ütemezett feladatok (1 jóváhagyásra vár)' }).tap()
   const hungarianJobs = page.getByRole('dialog', { name: 'Ütemezett feladatok' })
   await hungarianJobs.getByText('Ütemezés', { exact: true }).waitFor()
   await hungarianJobs.getByRole('button', { name: 'Bezárás' }).tap()
   await hungarianJobs.waitFor({ state: 'hidden' })
-  if (!await menu.isVisible()) await page.getByRole('button', { name: 'Menü megnyitása' }).tap()
-  await menu.getByRole('button', { name: 'Továbbiak' }).tap()
-  await page.getByRole('menuitem', { name: 'Modellbeállítások' }).focus()
-  await page.keyboard.press('Enter')
-  const settings = page.getByRole('dialog', { name: 'Modell beállításai' })
-  await settings.getByText('Alapértelmezések és szolgáltatók').waitFor()
-  await settings.getByRole('button', { name: 'Bezárás' }).tap()
+  if (await menu.isVisible()) await menu.getByRole('button', { name: 'Bezárás', exact: true }).tap()
   await page.getByText('Session answer has started streaming').waitFor()
   await page.reload()
+  await page.getByRole('button', { name: 'Menü megnyitása' }).tap()
   await page.getByRole('button', { name: 'Profil és beállítások' }).tap()
   await page.getByRole('menuitem', { name: 'Nyelv' }).tap()
   const magyar = page.getByRole('menuitemradio', { name: 'Magyar' })

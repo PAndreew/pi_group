@@ -11,7 +11,6 @@ import {
   FolderInput,
   Share2,
   Trash2,
-  File as FileIcon,
   TriangleAlert,
   X,
 } from "lucide-react"
@@ -25,11 +24,9 @@ import { ComposerControls } from "@/components/composer-controls"
 import { AttachmentPreview } from "@/components/attachment-preview"
 import { MessageHeader } from "@/components/message-header"
 import { ComposerTools } from "@/components/composer-tools"
-import { PathDropup } from "@/components/path-dropup"
 import { InteractionCards, useInteractions } from "@/components/interaction-cards"
 import { WatchPills } from "@/components/watch-pills"
 import { isWatchResult, WatchResultPill } from "@/components/watch-result-pill"
-import { SkillDropup } from "@/components/skill-dropup"
 import { canDelete } from "@/components/delete-session-dialog"
 import { Markdown } from "@/components/markdown"
 import { ForwardDialog } from "@/components/forward-dialog"
@@ -330,7 +327,6 @@ export function SessionView({ sessionKey, initialBrowserShown = false, header, o
   /** Elements picked in the shared browser, sent with the next message. */
   const [refs, setRefs] = useState<ElementRef[]>([])
   /** Files and folders picked with $, shown as pills and sent in backticks in front of the message. */
-  const [paths, setPaths] = useState<string[]>([])
   const [browserShown, setBrowserShown] = useState(initialBrowserShown)
   const [browserLive, setBrowserLive] = useState(false)
   const [browserFull, setBrowserFull] = useState(false)
@@ -527,7 +523,7 @@ export function SessionView({ sessionKey, initialBrowserShown = false, header, o
 
   const send = async (message: ParsedMessage) => {
     if (editing) return saveEdit(editing)
-    const body = [message.raw, paths.map((p) => `\`${p}\``).join(" ")].filter(Boolean).join("\n\n")
+    const body = message.raw
     if ((!body && files.length === 0 && refs.length === 0) || !summary) return
     const invited = canInvite ? message.people.filter((person) => !isParticipant(person)) : []
     if (invited.length && !window.confirm(`Share this session with ${invited.map((p) => `@${p.username}`).join(", ")}? They’ll be able to read the entire session and send prompts.`)) return
@@ -539,7 +535,6 @@ export function SessionView({ sessionKey, initialBrowserShown = false, header, o
       }
       await submit(summary, body, files, refs, { reply })
       setText("")
-      setPaths([])
       setFiles([])
       setRefs([])
       setReply(undefined)
@@ -692,9 +687,9 @@ export function SessionView({ sessionKey, initialBrowserShown = false, header, o
               />
             })}
             {state?.notice?.level === "error" && !running && (
-              <div className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-sm text-destructive">
+              <div className="flex min-w-0 items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-sm text-destructive">
                 <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-                <span className="break-words">{state.notice.text}</span>
+                <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">{state.notice.text}</span>
               </div>
             )}
           </div>
@@ -771,6 +766,8 @@ export function SessionView({ sessionKey, initialBrowserShown = false, header, o
                   <div className="min-w-0 flex-1">
                   <MentionComposer
                     hash="session"
+                    sessionKey={sessionKey}
+                    folder={summary?.path ?? ""}
                     value={text}
                     onChange={setText}
                     selfId={user?.id}
@@ -779,25 +776,10 @@ export function SessionView({ sessionKey, initialBrowserShown = false, header, o
                     onFiles={(pasted) => setFiles((fs) => [...fs, ...pasted])}
                     onSubmit={send}
                     editing={Boolean(editing)}
-                    attachmentsReady={!editing && (files.length > 0 || refs.length > 0 || paths.length > 0)}
-                    folderReferences={editing ? undefined : { paths: paths.filter((path) => path.endsWith("/")), onRemove: (path) => setPaths((list) => list.filter((p) => p !== path)) }}
+                    attachmentsReady={!editing && (files.length > 0 || refs.length > 0)}
                     busy={sending}
                     onStop={running ? () => act(() => api.abort(sessionKey)) : undefined}
-                  >
-                  <SkillDropup value={text} sessionKey={sessionKey} onChange={setText} />
-                  <PathDropup value={text} folder={summary?.path ?? ""} onPick={(path, rest) => { setPaths((list) => list.includes(path) ? list : [...list, path]); setText(rest) }} />
-                  {paths.some((path) => !path.endsWith("/")) && !editing && (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 pt-2 text-base md:text-sm">
-                      {paths.filter((path) => !path.endsWith("/")).map((path) => (
-                        <button key={path} type="button" aria-label={`Remove ${path}`} title={`Remove /${path}`} className="inline-flex max-w-full items-center gap-2 rounded-full border bg-background px-3 py-1 text-sm hover:bg-accent" onMouseDown={(e) => e.preventDefault()} onClick={() => setPaths((list) => list.filter((p) => p !== path))}>
-                          <FileIcon className="size-3.5 shrink-0" />
-                          <span className="truncate">{path}</span>
-                          <Trash2 className="size-3.5 shrink-0 text-muted-foreground" />
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  </MentionComposer>
+                  />
                   </div>
                 </div>
                 <ComposerTools sessionKey={sessionKey} folder={summary?.path ?? ""} onInsert={setText} />

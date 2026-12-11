@@ -110,7 +110,7 @@ export function BrowserAsk({
           <div ref={body} className="min-h-0 overflow-y-auto px-3.5 pb-2 text-sm">
             <p className="mb-2 whitespace-pre-wrap break-words text-muted-foreground">{answer.question}</p>
             {answer.text ? <Markdown text={answer.text} base={folder} /> : answer.running ? <Loader2 className="my-1 size-4 animate-spin text-muted-foreground" /> : !answer.error && <p>{tr("ui.no-text-reply-9288b8")}</p>}
-            {answer.error && <p className="text-destructive">{answer.error}</p>}
+            {answer.error && <p className="whitespace-pre-wrap wrap-anywhere text-destructive">{answer.error}</p>}
             {!answer.running && <MessageTime at={answer.at} className="mt-1 block text-right" />}
           </div>
         </section>
