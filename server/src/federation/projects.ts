@@ -163,7 +163,10 @@ export function enqueueMemberHistory(project: Project, serverDomain: string): vo
 /** Create the local replica project for an accepted invite (member server side). */
 export function createReplicaProject(invite: { id: string; projectId: string; projectConversationId?: string; host: string; projectName: string }, tenant: string, createdBy: string): Project {
 	const hostTenant = tenantOf(tenant);
-	const slug = `${invite.host}/${invite.projectName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project"}`;
+	// The host (a peer's domain, possibly with a port) becomes a folder name: ":" is not allowed on
+	// Windows, and a peer must not steer the path ("..", slashes), so keep only safe characters.
+	const hostDir = invite.host.toLowerCase().replace(/[^a-z0-9.-]+/g, "_").replace(/^\.+/, "_") || "host";
+	const slug = `${hostDir}/${invite.projectName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "project"}`;
 	const cwd = path.join(hostTenant?.root ?? resolveSafe(""), "federated", slug);
 	mkdirSync(cwd, { recursive: true });
 	const now = new Date().toISOString();
