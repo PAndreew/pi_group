@@ -37,12 +37,16 @@ approval or project access. Keep insecure dev mode off; it only permits loopback
 
 ## Sharing a project
 
-The project owner opens the project → Share and adds `name@server` (for example
-`joe@beezy.example.org`) with read or write access and a **history choice**:
+On the host, the project owner opens the project dropdown → **Share project with…** →
+**Invite an account on another server**. Enter the exact `name@server` (include the port if the peer
+uses a non-default HTTPS port), then choose read or write access and a **history choice**:
 
-- **None** — the member sees the room from now on;
-- **Last N days** — from the first event of that age;
-- **All** — everything.
+- **No history** (default) — no earlier messages;
+- **Last 7 days** — only the most recent week;
+- **All history** — everything.
+
+The recipient opens the project dropdown → **Project invitations** on their server and accepts.
+Invitations are only shown to the named account in a workspace enabled for that peer.
 
 The cutoff is per person and stored on the membership event; the host never sends earlier events
 to that person's server (it sends gap markers that keep the replica's hash chain intact). Widening

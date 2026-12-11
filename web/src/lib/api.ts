@@ -336,6 +336,7 @@ export type ChatListItem =
 
 /** What sessions and chats are grouped by within a tenant; General is the default. */
 export interface Project {
+  canInviteRemote?: boolean
   id: string
   name: string
   /** Its own folder: new sessions start here and uploads land here. */
@@ -653,7 +654,8 @@ export interface Peer {
 }
 
 /** A pending project invite on this server. */
-export interface FederationInvite { id: string; projectId: string; host: string; projectName: string; inviter: string; invitee: string; access: string; history: unknown; rooms: number }
+export type FederationHistory = "none" | "all" | { days: number }
+export interface FederationInvite { id: string; projectId: string; host: string; projectName: string; inviter: string; invitee: string; access: "read" | "write"; history: FederationHistory; rooms: number }
 
 /** One workspace checkpoint (server/src/snapshots.ts). */
 export interface Checkpoint { seq: number; commit: string; phase: "before" | "after"; turnOf?: string; createdAt: string }
@@ -788,6 +790,9 @@ export const api = {
   connectPeer: (body: { domain: string; note?: string; tenants: string[] }) => request<{ peer: Peer; fingerprint: string }>("POST", "/api/federation/peers", body),
   peerAction: (domain: string, action: string, body?: Record<string, unknown>) => request(`POST`, `/api/federation/peers/${enc(domain)}/${action}`, body ?? {}),
   federationInvites: () => request<{ invites: FederationInvite[] }>("GET", "/api/federation/invites"),
+  inviteFederatedMember: (id: string, body: { member: string; access: "read" | "write"; history: FederationHistory }) => request<{ inviteId: string }>("POST", `/api/projects/${enc(id)}/federation/invite`, body),
+  acceptFederationInvite: (id: string) => request<{ projectId: string }>("POST", `/api/federation/invites/${enc(id)}/accept`, {}),
+  declineFederationInvite: (id: string) => request("POST", `/api/federation/invites/${enc(id)}/decline`, {}),
   checkpoints: (key: string) => request<{ checkpoints: Checkpoint[]; snapshots: boolean }>("GET", `/api/sessions/${enc(key)}/checkpoints`),
   checkpointDiff: (key: string, commit: string, against?: string) => request<{ files: { path: string; status: string }[] }>("GET", `/api/sessions/${enc(key)}/checkpoints/${enc(commit)}/diff${against ? `?against=${enc(against)}` : ""}`),
   revertCheckpoint: (key: string, commit: string) => request<{ changed: string[] }>("POST", `/api/sessions/${enc(key)}/revert`, { commit }),

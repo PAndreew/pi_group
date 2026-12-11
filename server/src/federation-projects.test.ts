@@ -25,7 +25,7 @@ async function waitFor(fn: () => boolean, timeoutMs = 25_000): Promise<void> {
 	}
 }
 
-test("share a project across servers: invite, accept, history replicates; new messages follow", async () => {
+for (const history of ["all", "none"] as const) test(`share a project across servers with ${history} history`, async () => {
 	const a = await startServer("pa");
 	const b = await startServer("pb");
 	try {
@@ -57,26 +57,26 @@ test("share a project across servers: invite, accept, history replicates; new me
 			assert.ok(chatId);
 		}
 
-		// Invite joe@b with full history.
-		const invite = await call(a, cookieA, "POST", `/api/projects/${projectId}/federation/invite`, { member: `joe@${b.domain}`, access: "write", history: "all" });
+		// Invite joe@b with the selected history.
+		const invite = await call(a, cookieA, "POST", `/api/projects/${projectId}/federation/invite`, { member: `joe@${b.domain}`, access: "write", history });
 		assert.equal(invite.status, 200, JSON.stringify(invite.json));
 
 		// Joe sees and accepts the invite on B.
 		const invites = await call(b, cookieJoe, "GET", "/api/federation/invites");
 		const list = (invites.json as { invites: { id: string }[] }).invites;
 		assert.equal(list.length, 1);
+		assert.deepEqual((await call(b, cookieB, "GET", "/api/federation/invites")).json, { invites: [] });
+		assert.equal((await call(b, cookieB, "POST", `/api/federation/invites/${list[0].id}/accept`, {})).status, 404);
+		assert.equal((await call(b, cookieB, "POST", `/api/federation/invites/${list[0].id}/decline`, {})).status, 404);
+		assert.equal(ledgerEvents(b.dataDir, `chat:${chatId}`).length, 0, "an invitation does not replicate the room before acceptance");
 		const accept = await call(b, cookieJoe, "POST", `/api/federation/invites/${list[0].id}/accept`, {});
 		assert.equal(accept.status, 200, JSON.stringify(accept.json));
-
-		// The room conversation replicates to B's ledger.
-		await waitFor(() => ledgerEvents(b.dataDir, `chat:${chatId}`).some((e) => e.type === "message"));
-		const replicated = ledgerEvents(b.dataDir, `chat:${chatId}`);
-		assert.ok(replicated.some((e) => e.body.includes("hello room")), "history replicated with the invite");
 
 		// A new message on A follows to B.
 		const post = await call(a, cookieA, "POST", `/api/chats/${chatId}/messages`, { text: "second message" });
 		assert.equal(post.status, 200, JSON.stringify(post.json));
 		await waitFor(() => ledgerEvents(b.dataDir, `chat:${chatId}`).some((e) => e.body.includes("second message")));
+		assert.equal(ledgerEvents(b.dataDir, `chat:${chatId}`).some((e) => e.type === "message" && e.body.includes("hello room")), history === "all");
 	} finally {
 		await a.close().catch(() => {});
 		await b.close().catch(() => {});

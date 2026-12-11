@@ -93,23 +93,47 @@ export function announceRoom(project: Project, conversationId: string, kind: "se
 }
 
 /** Invite a remote person ("joe@b.org") to a host project. Returns the invite id. */
-export async function inviteRemoteMember(project: Project, member: string, access: "read" | "write", history: HistoryChoice, inviterPrincipal: string): Promise<{ inviteId: string; shadowId: string }> {
-	const fed = ensureFederatedHost(project);
+export async function inviteRemoteMember(project: Project, member: string, access: "read" | "write", history: HistoryChoice, inviterPrincipal: string): Promise<{ inviteId: string }> {
 	const at = member.lastIndexOf("@");
 	if (at <= 0) throw new HttpError(400, "Member must look like name@server");
 	const name = member.slice(0, at);
 	const domain = member.slice(at + 1).toLowerCase();
 	const peer = peerByDomain(domain);
 	if (!peer || peer.status !== "active") throw new HttpError(400, `Server ${domain} is not a paired peer`);
-	const tenant = project.tenantId ?? "work";
-	const shadow = ensureShadowUser(name, domain);
-	addShadowToTenant(shadow.id, tenant);
-	project.memberIds = [...new Set([...(project.memberIds ?? []), shadow.id])];
-	const principal = principalOfUser(shadow);
+	if (!peer.tenants.includes(project.tenantId ?? "work")) throw new HttpError(403, "This workspace is not enabled for that peer");
+	const fed = ensureFederatedHost(project);
+	const inviteId = newId("inv");
+	const pending = { id: inviteId, member: `${name}@${domain}`, access, history, inviter: inviterPrincipal };
+	project.federationInvitations = [...(project.federationInvitations ?? []), pending];
+	saveNow();
+	try {
+		const received = await fedFetch(domain, "/projects/invites", {
+			method: "POST",
+			body: { invite: { id: inviteId, projectId: project.id, projectConversationId: fed.conversationId, host: config.domain, projectName: project.name, inviter: inviterPrincipal, invitee: name, access, history, rooms: projectRooms(project).length } },
+		});
+		if (received.status === 404) throw new HttpError(404, "No matching account on the other server, or project invitations are not enabled there");
+		if (received.status < 200 || received.status >= 300) throw new HttpError(502, `The other server did not accept the invite (${received.status})`);
+	} catch (error) {
+		project.federationInvitations = project.federationInvitations.filter((i) => i.id !== inviteId);
+		saveNow();
+		throw error;
+	}
+	return { inviteId };
+}
+
+/** Grant access only after the named recipient accepts on their paired server. */
+export function acceptRemoteMember(project: Project, inviteId: string, principal: string, domain: string): void {
+	const invitation = project.federationInvitations?.find((i) => i.id === inviteId && `@${i.member}` === principal);
+	if (!invitation) throw new HttpError(404, "Invite not found");
+	if (invitation.accepted) return;
+	const fed = ensureFederatedHost(project);
+	const { access, history, inviter: inviterPrincipal } = invitation;
+	const shadow = ensureShadowUser(invitation.member.slice(0, invitation.member.lastIndexOf("@")), domain);
+	addShadowToTenant(shadow.id, project.tenantId ?? "work");
+	if (project.memberIds) project.memberIds = [...new Set([...project.memberIds, shadow.id])];
 	if (!fed.remoteMembers.some((m) => m.principal === principal)) {
 		fed.remoteMembers.push({ principal, server: domain, access, history, addedAt: new Date().toISOString() });
 	}
-	const inviteId = newId("inv");
 	appendEvent(fed.conversationId, { type: "member.add", author: inviterPrincipal, body: { principal, access, visibleFromSeq: 1, server: domain, history } });
 	for (const room of projectRooms(project)) {
 		const conv = conversationByNativeKey(room.nativeKey);
@@ -117,16 +141,9 @@ export async function inviteRemoteMember(project: Project, member: string, acces
 		const fromSeq = visibleFromSeqFor(conv.id, history);
 		appendEvent(conv.id, { type: "member.add", author: inviterPrincipal, body: { principal, access, visibleFromSeq: fromSeq, server: domain, history } });
 	}
+	invitation.accepted = true;
 	saveNow();
-	try {
-		await fedFetch(domain, "/projects/invites", {
-			method: "POST",
-			body: { invite: { id: inviteId, projectId: project.id, projectConversationId: fed.conversationId, host: config.domain, projectName: project.name, inviter: inviterPrincipal, invitee: name, access, history, rooms: projectRooms(project).length } },
-		});
-	} catch (error) {
-		console.error(`federation invite to ${domain} failed:`, (error as Error).message);
-	}
-	return { inviteId, shadowId: shadow.id };
+	enqueueMemberHistory(project, domain);
 }
 
 /** Lowest visibleFromSeq among a server's current members in a room (seq 1 always included). */
@@ -171,9 +188,13 @@ export function createReplicaProject(invite: { id: string; projectId: string; pr
 	mkdirSync(cwd, { recursive: true });
 	const now = new Date().toISOString();
 	const existing = store.data.projects.find((p) => p.federation?.role === "replica" && p.federation.conversationId === invite.projectConversationId);
-	if (existing) return existing;
+	if (existing) {
+		existing.memberIds = [...new Set([...(existing.memberIds ?? []), createdBy])];
+		saveNow();
+		return existing;
+	}
 	const project: Project = {
-		id: invite.projectId, tenantId: tenant, name: invite.projectName, cwd, createdBy, createdAt: now, updatedAt: now,
+		id: invite.projectId, tenantId: tenant, name: invite.projectName, cwd, createdBy, memberIds: [], createdAt: now, updatedAt: now,
 		federation: {
 			role: "replica", host: invite.host, conversationId: invite.projectConversationId ?? "",
 			remoteMembers: [], settings: { agentsAllowed: true, shareToolOutput: true, defaultHistory: "none" },

@@ -16,7 +16,7 @@ import { isTenantMember } from "../tenants.js";
 import { fedFetch, fetchWellKnown } from "./client.js";
 import { appendFederated, wireForm } from "./egress.js";
 import { fingerprintOf, loadServerKeys, publicKeys } from "./identity.js";
-import { minVisibleFromSeq, inviteRemoteMember, createReplicaProject, enqueueMemberHistory, ensureFederatedHost, projectRooms, removeRemoteMember } from "./projects.js";
+import { minVisibleFromSeq, inviteRemoteMember, acceptRemoteMember, createReplicaProject, ensureFederatedHost, projectRooms, removeRemoteMember } from "./projects.js";
 import { enqueueFedCall, omittedRange, receiveWireEvents } from "./outbox.js";
 import { defaultPolicy, peerByDomain, peerRateOk, removePeer, touchPeer, upsertPeer, type Peer } from "./peers.js";
 import { verifyRequest } from "./signing.js";
@@ -55,14 +55,14 @@ export function mountWellKnown(app: express.Express): void {
 	app.get("/.well-known/beezy", (_req, res) => res.json(wellKnownDocument()));
 }
 
-// ---------- pending invites/grants announced to us (in-memory; P8/P12) ----------
-interface PendingInvite { id: string; projectId: string; projectConversationId?: string; host: string; projectName: string; inviter: string; invitee: string; access: "read" | "write"; history: HistoryChoice; rooms: number; localUserId?: string }
-const pendingInvites = new Map<string, PendingInvite>();
+// ---------- pending invites/grants announced to us (P8/P12) ----------
+export interface PendingInvite { id: string; projectId: string; projectConversationId?: string; host: string; projectName: string; inviter: string; invitee: string; access: "read" | "write"; history: HistoryChoice; rooms: number; localUserId?: string }
+const pendingInvites = () => store.data.federationInbox ??= [];
 const announcedGrants = new Map<string, Record<string, unknown>>();
 
 /** Invites waiting for a local person (for the API/UI). */
 export function listPendingInvites(): PendingInvite[] {
-	return [...pendingInvites.values()];
+	return pendingInvites();
 }
 
 /** Grants announced by their owner's server (P12 grantee view). */
@@ -179,11 +179,11 @@ export function fedRouter(): Router {
 		const body = parseRawBody(req) as { invite: PendingInvite };
 		const invite = body.invite;
 		if (!invite?.id || invite.host !== domain) throw new HttpError(400, "Bad invite");
-		pendingInvites.set(invite.id, invite);
-		// Notify the invitee locally when they exist here.
+		if (peerByDomain(domain)?.status !== "active") throw new HttpError(403, "Peer is not active");
 		const local = store.data.users.find((u) => u.username === invite.invitee && u.origin !== "remote");
-		if (local) invite.localUserId = local.id;
-		for (const admin of store.data.users.filter((u) => u.role === "admin")) void admin;
+		if (!local) throw new HttpError(404, "Invitee not found");
+		if (!pendingInvites().some((i) => i.id === invite.id && i.host === domain)) pendingInvites().push({ ...invite, localUserId: local.id });
+		saveNow();
 		res.json({ ok: true });
 	}));
 
@@ -195,13 +195,18 @@ export function fedRouter(): Router {
 		if (!principal.startsWith("@") || !principal.endsWith(`@${domain}`)) throw new HttpError(400, "Principal must belong to the calling server");
 		const project = store.data.projects.find((pr) => pr.id === body.projectId && pr.federation?.role === "host");
 		if (!project) throw new HttpError(404, "Project not found");
-		enqueueMemberHistory(project, domain);
+		if (peerByDomain(domain)?.status !== "active") throw new HttpError(403, "Peer is not active");
+		acceptRemoteMember(project, String(req.params.id), principal, domain);
 		res.json({ ok: true });
 	}));
 
 	router.post("/projects/invites/:id/decline", handle(async (req, res) => {
-		await verifyFed(req);
-		pendingInvites.delete(String(req.params.id));
+		const domain = await verifyFed(req);
+		for (const project of store.data.projects) {
+			if (!project.federationInvitations) continue;
+			project.federationInvitations = project.federationInvitations.filter((i) => i.id !== req.params.id || i.accepted || !i.member.endsWith(`@${domain}`));
+		}
+		saveNow();
 		res.json({ ok: true });
 	}));
 
@@ -598,7 +603,7 @@ export function federationApiRoutes(): Router {
 	// Project sharing (P8)
 	router.post("/projects/:id/federation/invite", requireAuth, async (req, res) => {
 		const project = tenantProjects().find((p) => p.id === String(req.params.id));
-		if (!project || project.createdBy !== req.user!.id) throw new HttpError(404, "Project not found");
+		if (!config.federationOn || !project || project.general || project.federation?.role === "replica" || project.createdBy !== req.user!.id) throw new HttpError(404, "Project not found");
 		const body = z.object({ member: z.string().min(3), access: z.enum(["read", "write"]).default("write"), history: historySchema.default("none") }).parse(req.body);
 		const at = body.member.lastIndexOf("@");
 		if (at <= 0) throw new HttpError(400, "Member must look like name@server");
@@ -627,22 +632,25 @@ export function federationApiRoutes(): Router {
 	});
 
 	// Invite inbox on member servers
-	router.get("/federation/invites", requireAuth, (_req, res) => res.json({ invites: listPendingInvites().filter((i) => !i.localUserId || i.localUserId === _req.user!.id) }));
+	const canSeeInvite = (invite: PendingInvite, req: Request) => invite.localUserId === req.user!.id && peerByDomain(invite.host)?.tenants.includes(tenantId());
+	router.get("/federation/invites", requireAuth, (req, res) => res.json({ invites: listPendingInvites().filter((i) => canSeeInvite(i, req)) }));
 	router.post("/federation/invites/:id/accept", requireAuth, async (req, res) => {
-		const invite = pendingInvites.get(String(req.params.id));
+		const invite = pendingInvites().find((i) => i.id === req.params.id && canSeeInvite(i, req));
 		if (!invite) throw new HttpError(404, "Invite not found");
 		const principal = `@${req.user!.username}@${config.domain}`;
+		const ack = await fedFetch(invite.host, `/projects/invites/${encodeURIComponent(invite.id)}/accept`, { method: "POST", body: { principal, projectId: invite.projectId, inviteId: invite.id } });
+		if (ack.status !== 200) throw new HttpError(502, `The host did not confirm acceptance (${ack.status})`);
 		const project = createReplicaProject(invite, tenantId(), req.user!.id);
-		pendingInvites.delete(invite.id);
-		await fedFetch(invite.host, `/projects/invites/${invite.id}/accept`, { method: "POST", body: { principal, projectId: invite.projectId, inviteId: invite.id } }).catch(() => {});
-		enqueueMemberHistory(project, invite.host);
+		store.data.federationInbox = pendingInvites().filter((i) => i !== invite);
+		saveNow();
 		res.json({ ok: true, projectId: project.id });
 	});
 	router.post("/federation/invites/:id/decline", requireAuth, async (req, res) => {
-		const invite = pendingInvites.get(String(req.params.id));
+		const invite = pendingInvites().find((i) => i.id === req.params.id && canSeeInvite(i, req));
 		if (!invite) throw new HttpError(404, "Invite not found");
-		pendingInvites.delete(invite.id);
-		await fedFetch(invite.host, `/projects/invites/${invite.id}/decline`, { method: "POST", body: {} }).catch(() => {});
+		store.data.federationInbox = pendingInvites().filter((i) => i !== invite);
+		saveNow();
+		await fedFetch(invite.host, `/projects/invites/${encodeURIComponent(invite.id)}/decline`, { method: "POST", body: {} }).catch(() => {});
 		res.json({ ok: true });
 	});
 

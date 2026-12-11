@@ -131,6 +131,7 @@ interface Data {
 	tasks: import("./tasks.js").Task[];
 	/** Federated peers (P7). */
 	peers: import("./federation/peers.js").Peer[];
+	federationInbox?: import("./federation/routes.js").PendingInvite[];
 	/** Standing grants (P12). */
 	grants: import("./tasks.js").Grant[];
 }
