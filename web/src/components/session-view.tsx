@@ -185,7 +185,7 @@ function AgentBubble({
   const buzzing = run.running && !run.answer?.trim() && !question && !interactions
   return (
     <div className="flex items-start gap-2">
-      <PiAvatar />
+      <PiAvatar running={run.running} />
       <div className="max-w-[88%] min-w-0">
         <MessageHeader name="Beezy" at={run.running ? undefined : run.steps.findLast((step) => step.message?.timestamp)?.message?.timestamp}>
           <button type="button" onClick={() => onOpen(null)} className="rounded p-1 text-gray-500 hover:bg-accent dark:text-gray-300" aria-label={tr("message.openSteps")} title={tr("message.openSteps")}>

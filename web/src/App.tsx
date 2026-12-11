@@ -1,10 +1,9 @@
 import { HarnessLoginDialog } from "@/components/harness-login-dialog"
-import { Activity, ArrowLeft, Check, ChevronDown, X, Bell, BellOff, Languages, KeyRound, LogOut, Monitor, Moon, PanelLeft, Search, Sun, Users } from "lucide-react"
+import { ArrowLeft, Check, ChevronDown, X, Bell, BellOff, Languages, KeyRound, LogOut, Monitor, Moon, PanelLeft, Search, Sun, Users } from "lucide-react"
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Toaster, toast } from "sonner"
 import { AppletView } from "@/components/applet-view"
 import { ChatList } from "@/components/chat-list"
-import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { ChatView } from "@/components/chat-view"
 import { ExplorerDialog, type ExplorerState } from "@/components/explorer-dialog"
 import { FileViewer } from "@/components/file-viewer"
@@ -16,7 +15,8 @@ import { CommandPalette, type PaletteCommand } from "@/components/command-palett
 import { SurfaceDialogs, type OpenSurface } from "@/components/surface-dialogs"
 import { FilePreviewDialog, FilePreviewPanel, useLastEdit } from "@/components/file-preview-panel"
 import { ProjectSwitcher } from "@/components/project-bar"
-import { WorkspaceSidebar } from "@/components/workspace-sidebar"
+import { MenuDrawer } from "@/components/menu-drawer"
+import { BeezyLogo } from "@/components/beezy-logo"
 import { Splash } from "@/components/splash"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { languages, LocaleProvider, useLocale } from "@/lib/i18n"
@@ -27,7 +27,6 @@ import { Button } from "@/components/ui/button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ProfilePictureDialog } from "@/components/profile-picture-dialog"
-import { AuthorAvatar } from "@/components/author-avatar"
 import { PasswordDialog, UsersDialog } from "@/components/users-dialog"
 import { AuthProvider, useAuth } from "@/hooks/use-auth"
 import { useAppViewport } from "@/hooks/use-app-viewport"
@@ -37,6 +36,7 @@ import { type Nav, NavContext } from "@/lib/nav"
 import { ProjectsProvider, useProjects } from "@/lib/projects"
 import { SurfaceContext, type Surfaces } from "@/lib/surface-context"
 import { surface as surfaceInfo } from "@/lib/surfaces"
+import { subscribeUserEvents } from "@/lib/user-stream"
 
 type Theme = "light" | "dark" | "system"
 
@@ -110,36 +110,39 @@ function useRoute() {
   return [route, update] as const
 }
 
-/** Sessions running anywhere that the user can see: work keeps going in the background. */
-function ActiveSessions({ onOpen }: { onOpen: (s: SessionSummary) => void }) {
+/**
+ * The bee in the header: busy while any session the user can see is running, idle otherwise.
+ * Clicking it lists the running sessions; work keeps going in the background.
+ */
+function BeezyStatus({ onOpen }: { onOpen: (s: SessionSummary) => void }) {
   const { t } = useLocale()
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   useEffect(() => {
     const load = () => api.activeSessions().then(({ sessions }) => setSessions(sessions), () => {})
     void load()
-    const timer = setInterval(load, 10_000)
-    return () => clearInterval(timer)
+    const timer = setInterval(load, 5_000)
+    const unsubscribe = subscribeUserEvents((event) => { if (event.type === "run" || event.type === "stream_open") void load() })
+    return () => { clearInterval(timer); unsubscribe() }
   }, [])
   const running = sessions.filter((s) => s.running)
+  const label = running.length ? t("nav.runningCount", { count: running.length }) : t("nav.noRunningSessions")
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="gap-1.5" aria-label={t("nav.activeSessions")}>
-          <Activity className={running.length ? "text-green-500" : undefined} />
-          <span className="tabular-nums">{t("nav.runningCount", { count: running.length })}</span>
+        <Button variant="ghost" size="icon" className="relative size-10 rounded-full p-1" aria-label={`${t("nav.runningSessions")}: ${label}`} title={label}>
+          <BeezyLogo state={running.length ? "running" : "idle"} className="size-8" title={label} />
+          {running.length > 0 && <span className="absolute top-0.5 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-green-500 px-1 text-[10px] font-semibold text-white tabular-nums">{running.length}</span>}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-72">
-        <DropdownMenuLabel>{t("nav.openSessions")}</DropdownMenuLabel>
-        {sessions.length === 0 && <div className="px-2 py-3 text-sm text-muted-foreground">{t("nav.nothingRunning")}</div>}
-        {sessions.map((s) => (
-          <DropdownMenuItem key={s.key} onSelect={() => onOpen(s)} className="flex-col items-start gap-0">
-            <span className="flex w-full items-center gap-1.5">
-              <span className={`size-2 shrink-0 rounded-full ${s.running ? "animate-pulse bg-green-500" : "bg-sky-500"}`} />
+      <DropdownMenuContent align="end" className="w-72 rounded-xl">
+        <DropdownMenuLabel className="text-xs text-muted-foreground">{t("nav.runningSessions")}</DropdownMenuLabel>
+        {running.length === 0 && <div className="px-2 py-3 text-sm text-muted-foreground">{t("nav.noRunningSessions")}</div>}
+        {running.map((s) => (
+          <DropdownMenuItem key={s.key} onSelect={() => onOpen(s)} className="gap-2 rounded-md">
+            <BeezyLogo state="running" className="size-6" title={t("nav.running")} />
+            <span className="flex min-w-0 flex-col">
               <span className="truncate">{s.name || s.firstMessage || t("common.untitled")}</span>
-            </span>
-            <span className="pl-3.5 text-[11px] text-muted-foreground">
-              /{s.path} · {s.harness} · {t(s.running ? "nav.running" : "nav.idle")}
+              <span className="truncate text-[11px] text-muted-foreground">/{s.path} · {s.harness}</span>
             </span>
           </DropdownMenuItem>
         ))}
@@ -190,16 +193,6 @@ function Workspace() {
   const [newSession, setNewSession] = useState<{ folder: string; options?: Parameters<Nav["newSession"]>[1] }>()
   const [openBrowserFor, setOpenBrowserFor] = useState<string>()
   const [drawerOpen, setDrawerOpen] = useState(false)
-  // Desktop sidebar: open by default, the header icon hides it; remembered per browser.
-  const [sidebarOpen, setSidebarOpen] = useState(() => localStorage.getItem("pi-group:sidebar") !== "0")
-  const toggleSidebar = () => setSidebarOpen((open) => { localStorage.setItem("pi-group:sidebar", open ? "0" : "1"); return !open })
-  // Keep the sidebar mounted while it slides shut, then drop it.
-  const [sidebarMounted, setSidebarMounted] = useState(sidebarOpen)
-  useEffect(() => {
-    if (sidebarOpen) return setSidebarMounted(true)
-    const timer = setTimeout(() => setSidebarMounted(false), 250)
-    return () => clearTimeout(timer)
-  }, [sidebarOpen])
   const [selectSessions, setSelectSessions] = useState(false)
   useEffect(() => setDrawerOpen(false), [route.chat, route.session, route.file, route.app])
   const [creating, setCreating] = useState(false)
@@ -299,9 +292,8 @@ function Workspace() {
     </Button>
   )
   const inside = Boolean(route.chat || route.session || route.file || route.app)
-  // From 1024px: files and tool icons on the left. From 1536px, inside a conversation: the last
-  // edited file on the right (otherwise it opens in a modal from the left sidebar).
-  const wide = useMediaQuery("(min-width: 1024px)")
+  // From 1536px, inside a conversation: the last edited file on the right (otherwise it opens in a
+  // modal from the menu drawer).
   const huge = useMediaQuery("(min-width: 1536px)")
   const lastEdit = useLastEdit(route.session, project?.id)
   const [previewOpen, setPreviewOpen] = useState(false)
@@ -315,71 +307,69 @@ function Workspace() {
       <div className="flex h-full min-h-0 flex-col overflow-hidden">
         <header className="relative flex h-12 shrink-0 items-center justify-between gap-1 px-2 text-base lg:border-b sm:px-3">
           <div className="flex shrink-0 items-center gap-1">
-            <Button variant="ghost" size="icon-sm" aria-label={t(wide ? (sidebarOpen ? "nav.hideSidebar" : "nav.showSidebar") : "nav.open")} title={wide ? t(sidebarOpen ? "nav.hideSidebar" : "nav.showSidebar") : undefined} onClick={() => (wide ? toggleSidebar() : setDrawerOpen(true))}><PanelLeft /></Button>
+            <Button variant="ghost" size="icon-sm" aria-label={t("nav.open")} title={t("nav.menu")} onClick={() => setDrawerOpen(true)}><PanelLeft /></Button>
           </div>
           <div className="absolute left-1/2 flex max-w-[50%] -translate-x-1/2 justify-center"><ProjectSwitcher className="min-w-0" onSelect={nav.home} onSearch={() => setSearchOpen(true)} /></div>
           <div className="ml-auto flex shrink-0 items-center gap-1">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="max-w-32 shrink-0 px-1.5" aria-label={t("profile.settings")}>
-                {user && <AuthorAvatar id={user.id} name={user.username} />}
-
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-60 rounded-xl [&>[role=menuitem]]:gap-3 [&>[role=menuitem]]:rounded-md">
-              <DropdownMenuLabel className="text-xs text-muted-foreground">
-                {user?.username} · {t(user?.role === "admin" ? "profile.admin" : "profile.user")}
-              </DropdownMenuLabel>
-              <DropdownMenuItem onSelect={() => setTheme(theme === "light" ? "dark" : theme === "dark" ? "system" : "light")}>
-                {theme === "light" ? <Sun /> : theme === "dark" ? <Moon /> : <Monitor />} {t("profile.theme", { theme: t(`profile.theme.${theme}`) })}
-              </DropdownMenuItem>
-              <ProfileLanguageMenu />
-              <DropdownMenuItem
-                disabled={!notifications.supported}
-                onSelect={(e) => {
-                  e.preventDefault()
-                  void notifications.toggle()
-                }}
-              >
-                {notifications.enabled ? <Bell /> : <BellOff />}
-                {t(notifications.supported ? (notifications.enabled ? "profile.notificationsOn" : "profile.notificationsOff") : notificationsUnavailable())}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setHarnessLoginOpen(true)}><KeyRound /> Harness login</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setProfileOpen(true)}>
-                <Users /> {t("profile.picture")}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setPasswordOpen(true)}>
-                <KeyRound /> {t("profile.password")}
-              </DropdownMenuItem>
-              {user?.role === "admin" && (
-                <>
-                  <DropdownMenuItem onSelect={() => setUsersOpen(true)}>
-                    <Users /> {t("profile.users")}
-                  </DropdownMenuItem>
-                </>
-              )}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => void logout()}>
-                <LogOut /> {t("profile.signOut")}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+            <BeezyStatus onOpen={(s) => nav.openSession(s.key, s.path)} />
           </div>
         </header>
-        <Sheet open={!wide && drawerOpen} onOpenChange={setDrawerOpen}>
-          <SheetContent className="gap-0" aria-describedby={undefined}>
-            <SheetTitle className="border-b px-4 py-3 font-normal">{t("nav.menu")}</SheetTitle>
-            <WorkspaceSidebar folder={folder} sessionKey={route.session} selectedFile={route.file} className="min-h-0 flex-1"><ActiveSessions onOpen={(s) => nav.openSession(s.key, s.path)} /></WorkspaceSidebar>
-          </SheetContent>
-        </Sheet>
+        <MenuDrawer
+          open={drawerOpen}
+          onOpenChange={setDrawerOpen}
+          lastEdit={lastEdit.file}
+          onLastEdit={() => {
+            setDrawerOpen(false)
+            if (!lastEdit.file) return
+            if (previewPanel) openFile(lastEdit.file)
+            else setPreviewOpen(true)
+          }}
+          profile={(card) => (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>{card}</DropdownMenuTrigger>
+            <DropdownMenuContent align="end" side="top" className="w-60 rounded-xl [&>[role=menuitem]]:gap-3 [&>[role=menuitem]]:rounded-md">
+                <DropdownMenuLabel className="text-xs text-muted-foreground">
+                  {user?.username} · {t(user?.role === "admin" ? "profile.admin" : "profile.user")}
+                </DropdownMenuLabel>
+                <DropdownMenuItem onSelect={() => setTheme(theme === "light" ? "dark" : theme === "dark" ? "system" : "light")}>
+                  {theme === "light" ? <Sun /> : theme === "dark" ? <Moon /> : <Monitor />} {t("profile.theme", { theme: t(`profile.theme.${theme}`) })}
+                </DropdownMenuItem>
+                <ProfileLanguageMenu />
+                <DropdownMenuItem
+                  disabled={!notifications.supported}
+                  onSelect={(e) => {
+                    e.preventDefault()
+                    void notifications.toggle()
+                  }}
+                >
+                  {notifications.enabled ? <Bell /> : <BellOff />}
+                  {t(notifications.supported ? (notifications.enabled ? "profile.notificationsOn" : "profile.notificationsOff") : notificationsUnavailable())}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => { setDrawerOpen(false); setHarnessLoginOpen(true) }}><KeyRound /> Harness login</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => { setDrawerOpen(false); setProfileOpen(true) }}>
+                  <Users /> {t("profile.picture")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => { setDrawerOpen(false); setPasswordOpen(true) }}>
+                  <KeyRound /> {t("profile.password")}
+                </DropdownMenuItem>
+                {user?.role === "admin" && (
+                  <>
+                    <DropdownMenuItem onSelect={() => { setDrawerOpen(false); setUsersOpen(true) }}>
+                      <Users /> {t("profile.users")}
+                    </DropdownMenuItem>
+                  </>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => void logout()}>
+                  <LogOut /> {t("profile.signOut")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        />
 
         <div className="flex min-h-0 flex-1">
-          {wide && (
-            <div className={`shrink-0 overflow-hidden transition-[width,opacity] duration-200 ease-out motion-reduce:transition-none ${sidebarOpen ? "w-64 opacity-100" : "w-0 opacity-0"}`} inert={!sidebarOpen} aria-hidden={!sidebarOpen || undefined}>
-              {(sidebarOpen || sidebarMounted) && <WorkspaceSidebar folder={folder} sessionKey={route.session} selectedFile={route.file} lastEdit={previewPanel ? undefined : lastEdit.file ?? undefined} onLastEdit={() => setPreviewOpen(true)} className="h-full w-64"><ActiveSessions onOpen={(s) => nav.openSession(s.key, s.path)} /></WorkspaceSidebar>}
-            </div>
-          )}
-          {inside && <ChatList key={project?.id} selected={route.chat ?? route.session} className="hidden w-80 shrink-0 border-r md:flex lg:hidden 2xl:flex 2xl:w-72" />}
+          {inside && <ChatList key={project?.id} selected={route.chat ?? route.session} className="hidden w-80 shrink-0 border-r md:flex 2xl:w-72" />}
           <main className={`min-h-0 min-w-0 flex-1 ${inside ? "overflow-hidden" : "overflow-visible"}`}>
             {route.chat ? (
               <ChatView key={route.chat} chatId={route.chat} />
@@ -413,7 +403,7 @@ function Workspace() {
         <HarnessLoginDialog open={harnessLoginOpen} onOpenChange={setHarnessLoginOpen} />
         <ProfilePictureDialog open={profileOpen} onOpenChange={setProfileOpen} />
         <PasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
-        <ChatSearchOverlay open={searchOpen} onOpenChange={setSearchOpen} onSearch={() => inside && (innerWidth < 768 || (innerWidth >= 1024 && innerWidth < 1536)) && nav.home()} />
+        <ChatSearchOverlay open={searchOpen} onOpenChange={setSearchOpen} onSearch={() => inside && innerWidth < 768 && nav.home()} />
         <ExplorerDialog
           state={explorer}
           onChange={setExplorer}

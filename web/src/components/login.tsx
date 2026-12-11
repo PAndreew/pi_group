@@ -30,7 +30,7 @@ export function Login() {
 
   return (
     <div className="flex min-h-dvh flex-col items-center justify-center gap-8 bg-[#fdf2a6] p-4 text-neutral-900">
-      <BeezyLogo blink className="size-40" />
+      <BeezyLogo className="size-40" />
       <form onSubmit={submit} className="grid w-full max-w-xs gap-3">
         <Input
           id="username"

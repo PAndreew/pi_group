@@ -19,14 +19,14 @@ import { subscribeUserEvents } from "@/lib/user-stream"
 import { cn, timeAgo } from "@/lib/utils"
 
 function Avatars({ item, selfId }: { item: ChatListItem; selfId?: string }) {
-  if (item.kind === "session") return <PiAvatar />
+  if (item.kind === "session") return <PiAvatar running={item.running} />
   const others = item.members.filter((m) => m.id !== selfId).slice(0, item.pi ? 1 : 2)
   return (
     <span className="flex shrink-0 -space-x-3">
       {others.map((m) => (
         <AuthorAvatar key={m.id} id={m.id} name={m.username} />
       ))}
-      {item.pi && <PiAvatar />}
+      {item.pi && <PiAvatar running={item.running} />}
     </span>
   )
 }

@@ -1,37 +1,40 @@
+import { useState } from "react"
 import { cn } from "@/lib/utils"
 
-/** Eye half-width when open; a blink squeezes it to a thin stripe along the eye's long axis. */
-const OPEN = 1.4870758
-const SHUT = 0.3
+export type BeeState = "idle" | "running" | "still"
 
-/** One blink every few seconds: shut, open, and now and then a quick double blink. */
-function Blink() {
-  return (
-    <animate
-      attributeName="rx"
-      dur="4.2s"
-      repeatCount="indefinite"
-      calcMode="spline"
-      keyTimes="0;0.70;0.74;0.78;0.86;0.89;0.92;1"
-      keySplines="0 0 1 1;0.4 0 1 1;0 0 0.6 1;0 0 1 1;0.4 0 1 1;0 0 0.6 1;0 0 1 1"
-      values={`${OPEN};${OPEN};${SHUT};${OPEN};${OPEN};${SHUT};${OPEN};${OPEN}`}
-    />
-  )
-}
+/** Idle look-around cycle and running cycle (s); index.css has the keyframes. */
+const CYCLE = { idle: 11, running: 7, still: 0 }
 
-/** The beezy logo (public/beezy-logo.svg) inline, so its eyes can blink. */
-export function BeezyLogo({ blink = false, className }: { blink?: boolean; className?: string }) {
+/**
+ * The beezy bee (public/beezy-logo.svg) inline, so it can move (styles in index.css, `.bee`).
+ * idle: blinks and now and then looks around (face and stripes slide left and back).
+ * running: now and then spins, and its eyes turn into quickly flipping 0s and 1s.
+ * Each bee starts at a random point of its cycle so a list of them does not move in step.
+ */
+export function BeezyLogo({ state = "idle", className, title = "Beezy" }: { state?: BeeState; className?: string; title?: string }) {
+  const [offset] = useState(() => Math.random())
+  const delay = CYCLE[state] ? `${-(offset * CYCLE[state]).toFixed(2)}s` : undefined
   return (
-    <svg viewBox="0 0 36.972401 37.354679" className={cn("size-16", className)} role="img" aria-label="beezy">
-      <g transform="translate(-49.890999,-134.65604)" stroke="#000" strokeLinecap="butt" strokeLinejoin="miter">
-        <path fill="#2b2200" strokeWidth="0.264583" d="m 50.044035,150.86289 9.085315,-15.67612 17.864587,-0.39677 9.715918,16.06334 -8.995833,15.67099 -15.896929,-0.14894 -5.666613,5.25681 1.57544,-7.60532 z" />
-        <path fill="#ffff00" strokeWidth="0.264583" d="m 60.516137,164.14361 15.697102,0.3485 1.574504,-2.93119 -15.411033,-0.34511 -7.946064,-13.19202 -1.949111,2.8842 z" />
-        <path fill="#ffff00" strokeWidth="0.264583" d="m 81.119511,155.89331 -1.978446,3.17021 -15.317618,-0.22606 -7.930134,-13.42852 1.691603,-2.94514 7.793376,13.12079 z" />
-        <path fill="#ffff00" strokeWidth="0.264583" d="m 59.193204,139.80891 1.322951,-2.49002 15.636886,-0.15483 7.795887,13.52523 -1.472393,2.62156 -15.742703,-0.20373 -7.540628,-13.29821" />
-        <ellipse fill="#000" stroke="none" cx="85.185532" cy="-132.79399" rx={OPEN} ry="2.5408657" transform="rotate(121.61417)">{blink && <Blink />}</ellipse>
-        <ellipse fill="#000" stroke="none" cx="81.588585" cy="-139.08687" rx={OPEN} ry="2.5408657" transform="rotate(121.61417)">{blink && <Blink />}</ellipse>
-        <path fill="#000" stroke="none" d="m 72.181349,146.81905 a 2.5408656,1.4870758 31.61417 0 0 1.252636,1.22628 2.5408656,1.4870758 31.61417 0 0 2.943489,0.0656 2.5408656,1.4870758 31.61417 0 0 -0.0863,-1.29191 z" />
-        <path fill="#aaeeff" strokeWidth="0.182753" d="m 57.134535,169.88423 1.086477,-5.24488 0.911899,1.52134 1.909513,0.0983 -3.907889,3.62527" />
+    <svg viewBox="-222 -222 444 444" className={cn("bee size-16", state !== "still" && `bee-${state}`, className)} style={delay ? ({ "--bee-delay": delay } as React.CSSProperties) : undefined} role="img" aria-label={title}>
+      <title>{title}</title>
+      <g className="bee-body">
+        <circle r="220" fill="#000" />
+        <circle className="bee-l1" cx="18" r="200" fill="#ffff44" />
+        <circle className="bee-l2" cx="43" cy="1" r="176" fill="#000" />
+        <circle className="bee-l3" cx="65" r="150" fill="#ffff44" />
+        <g className="bee-face">
+          <path className="bee-eyes" fill="#000" d="M44,-80H64V-63H92V17H44Z M115,-80H135V-60H162V17H115Z" />
+          {state === "running" && (
+            <g className="bee-bits" aria-hidden="true">
+              <text className="bee-bit-a" x="68" y="18" textAnchor="middle">0</text>
+              <text className="bee-bit-b" x="68" y="18" textAnchor="middle">1</text>
+              <text className="bee-bit-c" x="139" y="18" textAnchor="middle">1</text>
+              <text className="bee-bit-d" x="139" y="18" textAnchor="middle">0</text>
+            </g>
+          )}
+          <path fill="#000" d="M90,42H115V54A12.5,12.5 0 0 1 90,54Z" />
+        </g>
       </g>
     </svg>
   )

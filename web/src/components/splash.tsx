@@ -20,7 +20,7 @@ export function Splash({ connection, onRetry }: { connection: Connection; onRetr
 
   return (
     <div className="flex h-dvh flex-col items-center justify-center gap-5 bg-background px-6 text-center" role="status" aria-live="polite">
-      <BeezyLogo blink className="size-24 drop-shadow-[0_0_24px_rgba(255,255,0,0.18)]" />
+      <BeezyLogo className="size-24 drop-shadow-[0_0_24px_rgba(255,255,0,0.18)]" />
       <div className="grid max-w-xs gap-1.5">
         <p className="text-base font-medium">{offline ? "Can't reach beezy right now" : slow ? "Still buzzing over…" : "Waking up the hive…"}</p>
         <p className="text-sm text-muted-foreground">

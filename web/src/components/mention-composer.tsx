@@ -3,6 +3,7 @@ import { File, Folder, Monitor } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { AuthorAvatar } from "@/components/author-avatar"
+import { BeezyLogo } from "@/components/beezy-logo"
 import { ComposerReference } from "@/components/composer-reference"
 import { StatusDot } from "@/components/remote-machines-dialog"
 import { ComposerBox } from "@/components/composer-box"
@@ -453,11 +454,11 @@ export function MentionComposer({
   )
 }
 
-/** Beezy's avatar, beside people's. */
-export function PiAvatar({ small }: { small?: boolean }) {
+/** Beezy's avatar, beside people's: the bee, looking around while idle and busy while running. */
+export function PiAvatar({ small, running }: { small?: boolean; running?: boolean }) {
   return (
-    <span className={cn("inline-flex shrink-0 items-center justify-center rounded-full border border-black/10 bg-message-card p-0.5 shadow-sm", small ? "size-avatar-sm" : "size-avatar")}>
-      <img src={`${import.meta.env.BASE_URL}beezy-logo.svg`} alt="Beezy" title="Beezy" className="size-full object-contain" />
+    <span className={cn("inline-flex shrink-0 items-center justify-center rounded-full shadow-sm", small ? "size-avatar-sm" : "size-avatar")}>
+      <BeezyLogo state={running ? "running" : "idle"} className="size-full" />
     </span>
   )
 }

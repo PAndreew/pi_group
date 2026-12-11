@@ -57,7 +57,7 @@ function PiMessage({ m, folder, onWatch, children, actions }: { m: ChatMessage; 
   const buzzing = working && !partial?.trim()
   return (
     <div className="flex items-start gap-2">
-      <PiAvatar />
+      <PiAvatar running={working} />
       <div className="min-w-0 max-w-[85%]">
         <MessageHeader name="Beezy" at={m.status === "working" ? undefined : m.createdAt} edited={Boolean(m.editedAt)}>
           <button type="button" onClick={() => setDetails({ failed: false, index: null })} className="rounded p-1 text-gray-500 hover:bg-accent dark:text-gray-300" aria-label={tr("message.openSteps")} title={tr("message.openSteps")}><List className="size-4" /></button>
