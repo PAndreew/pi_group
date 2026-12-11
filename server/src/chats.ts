@@ -14,6 +14,7 @@ import { pushToUser } from "./push.js";
 import { accessOf, involved, type Rewrite, type RunOutcome } from "./sessions.js";
 import { type PendingDelete, saveNow, type SessionMeta, store, type User } from "./store.js";
 import { checkProject, projectIdOf, tenantProjects, visibleProjectId } from "./projects.js";
+import { sharedSessionRows } from "./federation/session-history.js";
 import { tenantId } from "./tenant-context.js";
 import { tenantAccess, isTenantMember, tenantOf } from "./tenants.js";
 import { agentById, defaultAgentOf, resolveAgentModel, type ModelRef } from "./agents.js";
@@ -541,7 +542,7 @@ export function mountChats(router: Router, deps: ChatDeps) {
 	});
 
 	/** The chat list: chats the caller is in, plus their sessions as pi-only chats. */
-	router.get("/chats", (req, res) => {
+	router.get("/chats", async (req, res) => {
 		const user = req.user!;
 		const rows = database()
 			.prepare(
@@ -582,7 +583,8 @@ export function mountChats(router: Router, deps: ChatDeps) {
 		// ?project= narrows the list to one project; a pending move shows on the item.
 		const project = typeof req.query.project === "string" ? req.query.project : undefined;
 		const moving = new Map((store.data.moveRequests ?? []).map((m) => [`${m.kind}:${m.itemId}`, tenantProjects().find((p) => p.id === m.to)?.name]));
-		const items = [...chats, ...sessions]
+		const shared = await sharedSessionRows(user, project).catch(() => []);
+		const items = [...chats, ...sessions, ...shared]
 			.filter((item) => !project || item.projectId === project)
 			.map((item) => ({ ...item, moving: moving.get(`${item.kind}:${item.id}`) }))
 			.sort((a, b) => Number(b.running) - Number(a.running) || b.updatedAt.localeCompare(a.updatedAt));

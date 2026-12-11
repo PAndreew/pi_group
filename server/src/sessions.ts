@@ -17,6 +17,7 @@ import { mountJobs } from "./jobs.js";
 import { mountWatches } from "./watches.js";
 import { mountApplets } from "./applets.js";
 import { checkProject, mountProjects, projectIdOf } from "./projects.js";
+import { sharedSession } from "./federation/session-history.js";
 import { isConsolidating, mountMemory, projectMemory } from "./memory.js";
 import { mountLinks } from "./links.js";
 import { mountExtension } from "./extension.js";
@@ -911,12 +912,22 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 	});
 
 	router.get("/sessions/:key", async (req, res) => {
+		const shared = sharedSession(String(req.params.key), req.user!);
+		if (shared) return void res.json({ session: await shared.summary() });
 		const { meta } = load(req);
 		res.json({ session: summary(meta, req.user!) });
 	});
 
 	/** Server-sent events: full state first, then incremental updates. Viewing never starts a process. */
 	router.get("/sessions/:key/events", async (req, res) => {
+		const shared = sharedSession(String(req.params.key), req.user!);
+		if (shared) {
+			const { messages, name } = await shared.history();
+			if (res.destroyed) return;
+			openStream(req, res, () => {});
+			send(res, { type: "state", state: { messages, name, live: false, running: false, partial: null, toolOutputs: {}, runningTools: [], queue: { steering: [], followUp: [] }, dialogs: [] } satisfies SessionState });
+			return;
+		}
 		const { key, meta, adapter } = load(req);
 		openStream(req, res, () => hub.remove(key, res));
 		// ?passive=1: the extension's chat bar, which must not keep the session from being deleted.

@@ -2,6 +2,7 @@ import express, { type NextFunction, type Request, type Response, type Router } 
 import { z } from "zod";
 import { requireAdmin, requireAuth } from "../auth.js";
 import { config } from "../config.js";
+import { serveSessionHistory } from "./session-history.js";
 import { agentById } from "../agents.js";
 import { HttpError } from "../files.js";
 import { getBlob, putBlob } from "../ledger/blobs.js";
@@ -245,6 +246,12 @@ export function fedRouter(): Router {
 		// Mirror replicated chat messages into chats.sqlite so the UI shows them (best effort).
 		for (const e of events) mirrorWireToChat(e);
 		res.json(result);
+	}));
+
+	router.get("/projects/:id/session-history", handle(async (req, res) => {
+		const domain = await verifyFed(req);
+		const query = z.object({ principal: z.string().max(512), room: z.string().max(100).optional(), after: z.coerce.number().int().min(0).default(0), summary: z.literal("1").optional() }).parse(req.query);
+		res.set("Cache-Control", "no-store").json(await serveSessionHistory(String(req.params.id), domain, query.principal, query.room, query.after, query.summary === "1"));
 	}));
 
 	router.get("/conversations/:fid/events", handle(async (req, res) => {

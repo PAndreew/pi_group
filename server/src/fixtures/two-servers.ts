@@ -64,7 +64,7 @@ async function runCli(dataDir: string, args: string[]): Promise<void> {
 }
 
 /** Start a Beezy server process and wait until it answers /healthz (ready). */
-export async function startServer(name: string): Promise<TestServer> {
+export async function startServer(name: string, seed?: (dirs: { dataDir: string; fsRoot: string }) => void): Promise<TestServer> {
 	const root = mkdtempSync(path.join(os.tmpdir(), `beezy-two-${name}-`));
 	const dataDir = path.join(root, "data");
 	const fsRoot = path.join(root, "files");
@@ -72,6 +72,7 @@ export async function startServer(name: string): Promise<TestServer> {
 	const domain = `127.0.0.1:${port}`;
 	const base = `http://${domain}`;
 	await runCli(dataDir, ["add", "admin", "admin-password", "--admin"]);
+	seed?.({ dataDir, fsRoot });
 	const env = {
 		...process.env,
 		DATA_DIR: dataDir, FS_ROOT: fsRoot, HOST: "127.0.0.1", PORT: String(port),

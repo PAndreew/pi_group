@@ -46,7 +46,10 @@ uses a non-default HTTPS port), then choose read or write access and a **history
 - **All history** — everything.
 
 The recipient opens the project dropdown → **Project invitations** on their server and accepts.
-Invitations are only shown to the named account in a workspace enabled for that peer.
+Invitations are only shown to the named account in a workspace enabled for that peer. The shared
+project lists agent sessions from the host. Open one to read the conversation text allowed by your
+history grant. This view requires the host to be online and does not run or resume the host's agent,
+even if the project invitation grants write access.
 
 The cutoff is per person and stored on the membership event; the host never sends earlier events
 to that person's server (it sends gap markers that keep the replica's hash chain intact). Widening
