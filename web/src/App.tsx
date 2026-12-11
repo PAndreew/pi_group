@@ -1,5 +1,5 @@
 import { HarnessLoginDialog } from "@/components/harness-login-dialog"
-import { ArrowLeft, Check, ChevronDown, X, Bell, BellOff, Languages, KeyRound, LogOut, Monitor, Moon, PanelLeft, Search, Sun, Users } from "lucide-react"
+import { ArrowLeft, Check, ChevronDown, X, Bell, BellOff, Languages, KeyRound, LogOut, Monitor, Moon, PanelLeft, Search, SquarePen, Sun, Users } from "lucide-react"
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Toaster, toast } from "sonner"
 import { AppletView } from "@/components/applet-view"
@@ -40,6 +40,8 @@ import { subscribeUserEvents } from "@/lib/user-stream"
 
 type Theme = "light" | "dark" | "system"
 
+const lastOpenKey = (projectId: string) => `beezy:last-open:${projectId}`
+
 function useTheme() {
   const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem("pi-group:theme") as Theme) || "system")
   useEffect(() => {
@@ -71,7 +73,7 @@ function readRoute(): Route {
   return { folder: params.get("f") ?? "", chat: params.get("c") ?? undefined, session: params.get("s") ?? undefined, file: params.get("file") ?? undefined, diff: params.get("diff") === "1" || undefined, app: params.get("app") ?? undefined }
 }
 
-function writeRoute(route: Route) {
+function writeRoute(route: Route, replace = false) {
   const params = new URLSearchParams()
   if (route.folder) params.set("f", route.folder)
   if (route.chat) params.set("c", route.chat)
@@ -80,7 +82,7 @@ function writeRoute(route: Route) {
   if (route.file && route.diff) params.set("diff", "1")
   if (route.app) params.set("app", route.app)
   const hash = `#${params.toString()}`
-  if (hash !== window.location.hash) window.history.pushState(null, "", hash)
+  if (hash !== window.location.hash) window.history[replace ? "replaceState" : "pushState"](null, "", hash)
 }
 
 function useRoute() {
@@ -100,10 +102,10 @@ function useRoute() {
   useEffect(() => {
     if (window.parent !== window) window.parent.postMessage({ type: "beezy-route", hash: window.location.hash }, "*")
   }, [route])
-  const update = useCallback((change: Partial<Route>) => {
+  const update = useCallback((change: Partial<Route>, replace = false) => {
     setRoute((current) => {
       const next = { ...current, ...change }
-      writeRoute(next)
+      writeRoute(next, replace)
       return next
     })
   }, [])
@@ -194,6 +196,10 @@ function Workspace() {
   const [openBrowserFor, setOpenBrowserFor] = useState<string>()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [selectSessions, setSelectSessions] = useState(false)
+  // Desktop: the list-only home page is skipped; the last open conversation shows, with the others
+  // in the sidebar. `composing` is the home page asked for on purpose, to start a new conversation.
+  const desktop = useMediaQuery("(min-width: 1024px)")
+  const [composing, setComposing] = useState(false)
   useEffect(() => setDrawerOpen(false), [route.chat, route.session, route.file, route.app])
   const [creating, setCreating] = useState(false)
   const [usersOpen, setUsersOpen] = useState(false)
@@ -213,11 +219,12 @@ function Workspace() {
     setRoute(back?.route ?? { chat: undefined, session: undefined, file: undefined, diff: undefined, app: undefined })
     if (back?.explorer) setExplorer((e) => ({ ...e, open: true }))
   }
-  const go = (next: Partial<Route>, browser = false) => {
+  const go = (next: Partial<Route>, browser = false, replace = false) => {
     setOpenBrowserFor(browser ? next.session : undefined)
     previewReturn.current = null
     setSelectSessions(false)
-    setRoute({ chat: undefined, session: undefined, file: undefined, diff: undefined, app: undefined, ...next })
+    setComposing(false)
+    setRoute({ chat: undefined, session: undefined, file: undefined, diff: undefined, app: undefined, ...next }, replace)
   }
   const openFile = (path: string, fromExplorer = false, diff = false) => {
     // From one file to another the way back stays the same; only reopening the explorer may change.
@@ -292,6 +299,26 @@ function Workspace() {
     </Button>
   )
   const inside = Boolean(route.chat || route.session || route.file || route.app)
+  // Remember the last conversation per project, and on desktop go back to it instead of the list.
+  useEffect(() => {
+    if (project && (route.chat || route.session)) localStorage.setItem(lastOpenKey(project.id), JSON.stringify({ chat: route.chat, session: route.session, folder: route.folder }))
+  }, [project, route.chat, route.session, route.folder])
+  useEffect(() => {
+    if (!desktop || inside || composing || selectSessions || !project) return
+    let alive = true
+    api.chats(project.id).then(({ chats }) => {
+      if (!alive) return
+      let last: { chat?: string; session?: string; folder?: string } = {}
+      try { last = JSON.parse(localStorage.getItem(lastOpenKey(project.id)) ?? "{}") } catch { /* ignore */ }
+      const target = chats.find((c) => c.id === (last.chat ?? last.session)) ?? [...chats].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
+      if (!target) return setComposing(true)
+      if (target.kind === "chat") go({ chat: target.id }, false, true)
+      else go({ session: target.id, folder: target.folder }, false, true)
+    }, () => alive && setComposing(true))
+    return () => { alive = false }
+  }, [desktop, inside, composing, selectSessions, project?.id])
+  const startNew = () => { go({}); setComposing(true) }
+  const sidebarList = inside || (desktop && (composing || selectSessions))
   // From 1536px, inside a conversation: the last edited file on the right (otherwise it opens in a
   // modal from the menu drawer).
   const huge = useMediaQuery("(min-width: 1536px)")
@@ -369,18 +396,29 @@ function Workspace() {
         />
 
         <div className="flex min-h-0 flex-1">
-          {inside && <ChatList key={project?.id} selected={route.chat ?? route.session} className="hidden w-80 shrink-0 border-r md:flex 2xl:w-72" />}
+          {sidebarList && (
+            <div className="hidden w-80 shrink-0 flex-col border-r md:flex 2xl:w-72">
+              {desktop && (
+                <div className="px-2 pt-2">
+                  <Button variant={composing ? "secondary" : "ghost"} className="w-full justify-start gap-2 rounded-lg" onClick={startNew}>
+                    <SquarePen /> {t("nav.newConversation")}
+                  </Button>
+                </div>
+              )}
+              <ChatList key={project?.id} selected={route.chat ?? route.session} requests={desktop} selectSessions={desktop && selectSessions} className="min-h-0 flex-1" />
+            </div>
+          )}
           <main className={`min-h-0 min-w-0 flex-1 ${inside ? "overflow-hidden" : "overflow-visible"}`}>
             {route.chat ? (
               <ChatView key={route.chat} chatId={route.chat} />
             ) : route.session ? (
-              <SessionView key={route.session} sessionKey={route.session} initialBrowserShown={route.session === openBrowserFor} header={back} onDeleted={nav.home} onSelectSessions={() => { nav.home(); setSelectSessions(true) }} />
+              <SessionView key={route.session} sessionKey={route.session} initialBrowserShown={route.session === openBrowserFor} header={desktop ? undefined : back} onDeleted={nav.home} onSelectSessions={() => { if (!desktop) nav.home(); setSelectSessions(true) }} />
             ) : route.file ? (
               <FileViewer key={`${route.file}:${route.diff ? "diff" : ""}`} path={route.file} initialDiff={route.diff} onClose={closePreview} />
             ) : route.app ? (
               <AppletView key={route.app} slug={route.app} header={back} />
             ) : (
-              <Home selectSessions={selectSessions} creatingSession={creating} />
+              !desktop || composing || selectSessions ? <Home selectSessions={selectSessions} creatingSession={creating} listInSidebar={desktop} /> : null
             )}
           </main>
           {previewPanel && <FilePreviewPanel lastEdit={lastEdit} className="w-96 shrink-0" />}

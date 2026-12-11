@@ -24,6 +24,21 @@ const ICONS: Record<SurfaceId, React.ComponentType<{ className?: string }>> = {
   terminal: SquareTerminal,
   users: Users,
 }
+/** Each card's icon colour: the 600 shade on light, the 400 shade on dark, both readable on the card. */
+const COLORS: Record<SurfaceId, string> = {
+  "new-session": "text-emerald-600 dark:text-emerald-400",
+  links: "text-sky-600 dark:text-sky-400",
+  "scheduled-jobs": "text-amber-600 dark:text-amber-400",
+  applets: "text-violet-600 dark:text-violet-400",
+  files: "text-blue-600 dark:text-blue-400",
+  tools: "text-orange-600 dark:text-orange-400",
+  "resource-monitor": "text-rose-600 dark:text-rose-400",
+  "remote-machines": "text-teal-600 dark:text-teal-400",
+  vault: "text-fuchsia-600 dark:text-fuchsia-400",
+  "model-settings": "text-indigo-600 dark:text-indigo-400",
+  terminal: "text-lime-700 dark:text-lime-400",
+  users: "text-cyan-600 dark:text-cyan-400",
+}
 /** The order of the cards: everyday things first, admin ones last. */
 const ORDER: SurfaceId[] = ["new-session", "links", "scheduled-jobs", "applets", "files", "tools", "resource-monitor", "remote-machines", "vault", "model-settings", "terminal", "users"]
 
@@ -66,8 +81,8 @@ export function MenuDrawer({ open, onOpenChange, lastEdit, onLastEdit, profile }
                 const text = label(s.id, t(s.label))
                 return (
                   <button key={s.id} type="button" className={cn(menuCard, "min-h-24 flex-col items-start justify-between gap-2 sm:min-h-28")} onClick={() => surfaces.open(s.id)} title={text}>
-                    <span className="relative flex size-9 items-center justify-center rounded-xl bg-yellow-300/40 text-yellow-950 dark:bg-yellow-300/15 dark:text-yellow-200">
-                      <Icon className="size-5" />
+                    <span className={cn("relative flex", COLORS[s.id])}>
+                      <Icon className="size-6" />
                       {pending(s.id) && <span className="absolute -top-1 -right-1 size-3 rounded-full border-2 border-card bg-amber-500" />}
                     </span>
                     <span className="line-clamp-2 text-xs leading-snug font-medium sm:text-sm">{text}</span>
@@ -77,7 +92,7 @@ export function MenuDrawer({ open, onOpenChange, lastEdit, onLastEdit, profile }
             </div>
             <div className="mt-auto grid grid-cols-1 gap-2.5 pt-3 sm:grid-cols-2 sm:gap-3">
               <button type="button" className={menuCard} disabled={!lastEdit} onClick={onLastEdit} title={lastEdit ?? undefined}>
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-yellow-300/40 text-yellow-950 dark:bg-yellow-300/15 dark:text-yellow-200"><FileText className="size-5" /></span>
+                <FileText className="size-6 shrink-0 text-slate-600 dark:text-slate-300" />
                 <span className="flex min-w-0 flex-col">
                   <span className="text-xs text-muted-foreground">{t("nav.lastEdited")}</span>
                   <span className="truncate font-medium">{lastEdit ? lastEdit.split("/").pop() : t("nav.noLastEdit")}</span>

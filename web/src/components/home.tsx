@@ -2,6 +2,7 @@ import { Folder } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { UploadedPreviews } from "@/components/attachment-preview"
+import { BeezyLogo } from "@/components/beezy-logo"
 import { ChatList } from "@/components/chat-list"
 import { ComposerControls, type ComposerConfig } from "@/components/composer-controls"
 import { ComposerTools } from "@/components/composer-tools"
@@ -19,7 +20,7 @@ import { useProjects } from "@/lib/projects"
  * or more people, or both; use $ to pick where pi works (the project's folder otherwise; for
  * General, the shared chat folder).
  */
-export function Home({ selectSessions, creatingSession }: { selectSessions?: boolean; creatingSession?: boolean }) {
+export function Home({ selectSessions, creatingSession, listInSidebar }: { selectSessions?: boolean; creatingSession?: boolean; listInSidebar?: boolean }) {
   const { t } = useLocale()
   const { user } = useAuth()
   const nav = useNav()
@@ -66,7 +67,16 @@ export function Home({ selectSessions, creatingSession }: { selectSessions?: boo
 
   return (
     <div className="mx-auto flex h-full min-w-0 w-full max-w-2xl flex-col lg:max-w-none">
-      <ChatList key={project?.id} className="min-h-0 flex-1" requests selectSessions={selectSessions} />
+      {listInSidebar ? (
+        // Desktop: the list is in the sidebar; here only the start of a new conversation.
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+          <BeezyLogo className="size-20" />
+          <p className="text-lg font-medium">{t("home.newConversation")}</p>
+          <p className="max-w-sm text-sm text-muted-foreground">{t("home.newConversationHint")}</p>
+        </div>
+      ) : (
+        <ChatList key={project?.id} className="min-h-0 flex-1" requests selectSessions={selectSessions} />
+      )}
       <div data-chat-composer className="relative p-2 sm:p-3">
         {/* Same width as the composer inside a session (max-w-3xl). */}
         <div className="relative mx-auto grid w-full max-w-3xl gap-1">
