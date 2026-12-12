@@ -133,7 +133,7 @@ function BeezyStatus({ onOpen }: { onOpen: (s: SessionSummary) => void }) {
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" className="relative size-10 rounded-full p-1" aria-label={`${t("nav.runningSessions")}: ${label}`} title={label}>
           <BeezyLogo state={running.length ? "running" : "idle"} className="size-8" title={label} />
-          {running.length > 0 && <span className="absolute right-0.5 bottom-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-green-500 px-1 text-[10px] font-semibold text-white tabular-nums">{running.length}</span>}
+          {running.length > 0 && <span aria-hidden="true" className="absolute bottom-0.5 left-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-green-500 px-1 text-[10px] font-semibold text-white tabular-nums">{running.length}</span>}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72 rounded-xl">

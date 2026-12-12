@@ -286,24 +286,29 @@ html[data-editing] body { padding-bottom: 0; }
 /* The beezy bee (components/beezy-logo.tsx). --bee-look slides the stripes and face from facing
    right (0) through straight ahead (0.5) to facing left (1); inner layers move further, like a ball turning. */
 @property --bee-look { syntax: "<number>"; inherits: true; initial-value: 0; }
-.bee { display: block; overflow: visible; flex-shrink: 0; }
-.bee-body, .bee-eyes { transform-box: fill-box; transform-origin: center; }
+.bee {
+  --bee-black: #000;
+  --bee-yellow: #ffff44;
+  display: block;
+  overflow: visible;
+  flex-shrink: 0;
+  fill: var(--bee-black);
+}
+.bee-eyes { transform-box: fill-box; transform-origin: center; }
+.bee-l1, .bee-l3 { fill: var(--bee-yellow); }
 .bee-l1 { transform: translateX(calc(var(--bee-look) * -36px)); }
 .bee-l2 { transform: translateX(calc(var(--bee-look) * -86px)); }
 .bee-l3 { transform: translateX(calc(var(--bee-look) * -130px)); }
 .bee-face { transform: translateX(calc(var(--bee-look) * -206px)); }
 .bee-bits { opacity: 0; }
-.bee-bits text { font: 800 100px ui-monospace, Menlo, Consolas, monospace; fill: #000; }
 @media (prefers-reduced-motion: no-preference) {
   .bee-idle { animation: bee-look 11s ease-in-out infinite var(--bee-delay, 0s); }
   .bee-idle .bee-eyes { animation: bee-blink 11s linear infinite var(--bee-delay, 0s); }
-  .bee-running .bee-body { animation: bee-spin 7s infinite var(--bee-delay, 0s); }
-  .bee-running .bee-eyes { animation: bee-eyes-off 7s step-end infinite var(--bee-delay, 0s); }
+  .bee-running { animation: bee-palette 7s step-end infinite var(--bee-delay, 0s); }
+  .bee-running .bee-expression { animation: bee-expression-off 7s step-end infinite var(--bee-delay, 0s); }
   .bee-running .bee-bits { animation: bee-bits-on 7s step-end infinite var(--bee-delay, 0s); }
-  .bee-bit-a { animation: bee-flip 0.22s steps(1) infinite; }
-  .bee-bit-b { animation: bee-flip 0.22s steps(1) infinite -0.11s; }
-  .bee-bit-c { animation: bee-flip 0.15s steps(1) infinite; }
-  .bee-bit-d { animation: bee-flip 0.15s steps(1) infinite -0.075s; }
+  .bee-bit-pair { animation: bee-flip 1.4s step-end infinite var(--bee-delay, 0s); }
+  .bee-bit-pair-reversed { animation-delay: calc(var(--bee-delay, 0s) - 0.7s); }
 }
 @keyframes bee-look {
   0%, 30% { --bee-look: 0; }
@@ -315,12 +320,13 @@ html[data-editing] body { padding-bottom: 0; }
   0%, 8%, 10%, 12%, 14%, 47%, 49%, 78%, 80%, 100% { transform: scaleY(1); }
   9%, 13%, 48%, 79% { transform: scaleY(0.08); }
 }
-@keyframes bee-spin {
-  0% { transform: rotate(0); animation-timing-function: cubic-bezier(0.5, -0.3, 0.4, 1.25); }
-  14%, 100% { transform: rotate(360deg); }
+/* Swap the palette first, then show the binary face with the original colors. */
+@keyframes bee-palette {
+  0%, 20%, 40%, 100% { --bee-black: #000; --bee-yellow: #ffff44; }
+  10%, 30% { --bee-black: #ffff44; --bee-yellow: #000; }
 }
-@keyframes bee-eyes-off { 0%, 30% { opacity: 1; } 32% { opacity: 0; } 82%, 100% { opacity: 1; } }
-@keyframes bee-bits-on { 0%, 30% { opacity: 0; } 32% { opacity: 1; } 82%, 100% { opacity: 0; } }
+@keyframes bee-expression-off { 0%, 80%, 100% { opacity: 1; } 40% { opacity: 0; } }
+@keyframes bee-bits-on { 0%, 80%, 100% { opacity: 0; } 40% { opacity: 1; } }
 @keyframes bee-flip { 0% { opacity: 1; } 50% { opacity: 0; } }
 
 .agent-message { background-color: var(--message-card); color: #20282c; border: none; }
