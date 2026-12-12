@@ -10,7 +10,7 @@ const watchOutput = 'The command exited with code 0.'
 const watchResult = `⏱ Watch “Build” fired · this machine · 11/22/2026, 9:00:00 AM\n\n${watchOutput}\n\nContinue with the task this was waiting for.`
 const browser = await chromium.launch({ headless: true })
 try {
-  const page = await browser.newPage({ viewport: { width: 375, height: 800 } })
+  const page = await browser.newPage({ viewport: { width: 375, height: 800 }, colorScheme: 'light' })
   page.setDefaultTimeout(6000)
   let edit
   await page.route('**/api/**', async route => {
@@ -52,6 +52,17 @@ try {
   await watch.click()
   await result.waitFor()
   assert.equal(await result.textContent(), watchResult)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.locator('html.dark').waitFor({ state: 'attached' })
+  const [red, green, blue, alpha] = await result.evaluate(el => {
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')
+    ctx.fillStyle = getComputedStyle(el).backgroundColor
+    ctx.fillRect(0, 0, 1, 1)
+    return [...ctx.getImageData(0, 0, 1, 1).data]
+  })
+  assert.deepEqual([red, green, blue], [0, 0, 0], 'watch results shade the underlying bubble instead of lightening it')
+  assert.ok(alpha > 0 && alpha < 255, 'the bubble color remains visible through the shade')
   await watch.click()
   await result.waitFor({ state: 'hidden' })
   console.log('PASS: metallic memory and watch-result pills expand; memory removal leaves the prompt intact')
