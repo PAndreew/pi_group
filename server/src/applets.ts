@@ -12,13 +12,16 @@ import { chatOfSession } from "./chats.js";
 import { pushToUser } from "./push.js";
 import type { RunOutcome } from "./sessions.js";
 import { saveNow, type SessionMeta, store, type User } from "./store.js";
+import { canAccessProject, checkProject, generalProject, isProjectMember, projectIdOf, tenantProjects } from "./projects.js";
 import { tenantAccess, isTenantMember, tenantOf } from "./tenants.js";
 import { inTenant, tenantId } from "./tenant-context.js";
 
 /*
  * Applets: small forms an agent designs from a closed set of fields, saved for good and opened from
  * the grid icon or /apps/<slug>. Buttons either start an agent session with a filled-in prompt
- * or perform a built-in browser action. Agents propose them through the
+ * or perform a built-in browser action. Each applet belongs to one project and is seen only by its
+ * members; its owner can copy it into another project, where the copy evolves on its own and starts
+ * without data. Members can propose changes; its owner (or an admin) approves them. Agents propose them through the
  * propose_applet tool (extensions/applets.mjs); nobody else sees or runs one until its owner (or an
  * admin) approves it, and an approved applet keeps running its approved version while a change waits.
  * See docs/applets.md.
@@ -74,6 +77,16 @@ export const appletSpec = z
 		if (new Set(spec.actions.map((a) => a.id)).size !== spec.actions.length) ctx.addIssue({ code: "custom", message: "Action IDs must be unique" });
 		const issue = (message: string) => ctx.addIssue({ code: "custom", message });
 		if (spec.data) validateDataSpec(spec.data, issue);
+		for (const view of spec.data?.views ?? []) {
+			if (view.type !== "datatable") continue;
+			for (const ref of view.rowActions ?? []) {
+				const action = spec.actions.find((a) => a.id === ref);
+				const write = action && "type" in action && action.type === "data_write" ? action : undefined;
+				const op = write ? spec.data!.writes.find((w) => w.id === write.write) : undefined;
+				const idField = write ? inputs.find((f) => f.id === write.fields.id) : undefined;
+				if (!op || op.type === "insert" || idField?.type !== "number") issue(`Row action ${ref} on ${view.id} needs an update or delete button whose id comes from a number field`);
+			}
+		}
 		for (const action of spec.actions) {
 			if (!("prompt" in action)) {
 				if (action.type !== "data_write") continue;
@@ -101,6 +114,8 @@ export type AppletSpec = z.infer<typeof appletSpec>;
 export interface Applet {
 	tenantId?: string;
 	id: string;
+	/** The project it belongs to; only its members see it. Applets from before projects get it from their folder. */
+	projectId?: string;
 	ownerId: string;
 	/** Absolute folder runs start in: where the proposing session worked. */
 	cwd: string;
@@ -108,6 +123,12 @@ export interface Applet {
 	version: number;
 	/** A change waiting for approval while the approved `spec` keeps running. */
 	draft?: AppletSpec;
+	/** Who proposed the draft, when it was not the owner (a project member building on it). */
+	draftBy?: string;
+	/** The applet this one was copied from; the copy has its own data, runs and changes. */
+	copiedFrom?: { appletId: string; projectId: string; title: string; version: number };
+	/** The built-in template it was added from. */
+	template?: "todo-dump";
 	approvedBy?: string;
 	approvedAt?: string;
 	proposedIn?: string;
@@ -222,7 +243,7 @@ export function renderPrompt(spec: AppletSpec, template: string, values: Record<
 }
 
 export interface AppletDeps {
-	createSession: (user: User, input: { harness: string; cwd: string; name?: string }) => Promise<SessionMeta>;
+	createSession: (user: User, input: { harness: string; cwd: string; name?: string; projectId?: string }) => Promise<SessionMeta>;
 	promptSession: (meta: SessionMeta, user: User, input: { text: string }) => Promise<void>;
 	harnessFor: (user: User) => Promise<string>;
 	onRun: (listener: (key: string, outcome: RunOutcome) => void) => void;
@@ -234,12 +255,49 @@ const approved = (applet: Applet) => {
 	return Boolean(approver && isTenantMember(approver.id, applet.tenantId ?? "work") && (approver.role === "admin" || approver.id === applet.ownerId));
 };
 const canManage = (user: User, applet: Applet) => user.role === "admin" || user.id === applet.ownerId;
-/** Everyone in the tenant once approved; before that only those who can approve it. */
-const canSee = (user: User, applet: Applet) => tenantAccess(user, applet) && (approved(applet) || canManage(user, applet));
+/** The applet's project, or the one holding its folder when that project is gone. */
+export const appletProjectId = (applet: Applet) => projectIdOf(applet.cwd, applet.projectId, applet.tenantId ?? "work");
+const projectOf = (applet: Applet) => tenantProjects(applet.tenantId ?? "work").find((p) => p.id === appletProjectId(applet))!;
+/** Members of its project (and admins, to manage it). */
+const inProject = (user: User, applet: Applet) => tenantAccess(user, applet) && (canAccessProject(user, projectOf(applet)) || user.role === "admin");
+/** The project's members once approved; before that only those who can approve it. */
+const canSee = (user: User, applet: Applet) => inProject(user, applet) && (approved(applet) || canManage(user, applet));
+/** Members who are not its owner may still propose changes (drafts) to an approved applet of their project. */
+const canContribute = (user: User, applet: Applet) => canManage(user, applet) || (approved(applet) && tenantAccess(user, applet) && isProjectMember(user.id, projectOf(applet)));
+/** Reads named in prompt buttons: what agents could read before reads had to opt in with agent: true. */
+const openReadsUsedByPrompts = (spec: AppletSpec): AppletSpec => {
+	if (!spec.data) return spec;
+	const prompts = spec.actions.map((a) => ("prompt" in a ? a.prompt : "")).join("\n");
+	return { ...spec, data: { ...spec.data, reads: spec.data.reads.map((r) => (r.agent === undefined && new RegExp(`\\b${r.id}\\b`).test(prompts) ? { ...r, agent: true } : r)) } };
+};
+const MAX_SLUG = 48;
+/** `base`, or base-2, base-3… when another applet in the tenant has it. */
+const freeSlug = (base: string, tenant: string) => {
+	const taken = new Set(store.data.applets.filter((a) => (a.tenantId ?? "work") === tenant).map((a) => a.spec.slug));
+	for (let n = 1; ; n++) {
+		const suffix = n === 1 ? "" : `-${n}`;
+		const slug = `${base.slice(0, MAX_SLUG - suffix.length).replace(/-+$/, "")}${suffix}`;
+		if (!taken.has(slug)) return slug;
+	}
+};
+const slugify = (name: string) => name.toLowerCase().normalize("NFKD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
 export function mountApplets(router: Router, deps: AppletDeps) {
 	store.data.applets ??= [];
 	store.data.appletRuns ??= [];
+	// Applets from before projects: pin each to the project of its folder (so it stays where it was
+	// used) and keep its prompt buttons' reads open to agents, as they were then.
+	let migrated = false;
+	for (const applet of store.data.applets) {
+		if (applet.projectId) continue;
+		const tenant = applet.tenantId ?? "work";
+		applet.projectId = projectIdOf(applet.cwd, applet.proposedIn ? store.session(applet.proposedIn)?.projectId : undefined, tenant);
+		applet.spec = openReadsUsedByPrompts(applet.spec);
+		if (applet.draft) applet.draft = openReadsUsedByPrompts(applet.draft);
+		if (applet.spec.slug === "todo-dump") applet.template ??= "todo-dump";
+		migrated = true;
+	}
+	if (migrated) saveNow();
 
 	const changed = (applet: Pick<Applet, "tenantId">) => {
 		const id = applet.tenantId ?? "work";
@@ -263,6 +321,9 @@ export function mountApplets(router: Router, deps: AppletDeps) {
 
 	const view = (applet: Applet, user: User, full = false) => {
 		const source = applet.proposedIn ? store.session(applet.proposedIn) : undefined;
+		const project = projectOf(applet);
+		const origin = applet.copiedFrom ? store.data.applets.find((a) => a.id === applet.copiedFrom!.appletId) : undefined;
+		const originProject = applet.copiedFrom ? tenantProjects(applet.tenantId ?? "work").find((p) => p.id === applet.copiedFrom!.projectId) : undefined;
 		return {
 			id: applet.id,
 			slug: applet.spec.slug,
@@ -276,11 +337,24 @@ export function mountApplets(router: Router, deps: AppletDeps) {
 			approvedAt: applet.approvedAt,
 			hasDraft: Boolean(applet.draft),
 			canManage: canManage(user, applet),
+			projectId: project.id,
+			projectName: project.name,
+			template: applet.template,
+			draftBy: applet.draft && applet.draftBy ? store.userById(applet.draftBy)?.username : undefined,
+			// Where it came from; the source is named only to those who can open it.
+			copiedFrom: applet.copiedFrom
+				? {
+					title: applet.copiedFrom.title,
+					version: applet.copiedFrom.version,
+					slug: origin && canSee(user, origin) ? origin.spec.slug : undefined,
+					project: originProject && canAccessProject(user, originProject) ? originProject.name : undefined,
+				}
+				: undefined,
 			note: applet.note,
 			proposedIn: source && !source.deleted ? { key: source.key, folder: toRel(source.cwd), name: source.name || source.firstMessage || "Untitled session" } : undefined,
 			createdAt: applet.createdAt,
 			updatedAt: applet.updatedAt,
-			...(full ? { spec: applet.spec, draft: canManage(user, applet) ? applet.draft : undefined } : {}),
+			...(full ? { spec: applet.spec, draft: canManage(user, applet) || applet.draftBy === user.id ? applet.draft : undefined } : {}),
 		};
 	};
 
@@ -291,7 +365,7 @@ export function mountApplets(router: Router, deps: AppletDeps) {
 
 	const find = (req: Request) => {
 		const ref = String(req.params.id);
-		const applet = store.data.applets.find((a) => (a.id === ref || a.spec.slug === ref) && canSee(req.user!, a));
+		const applet = store.data.applets.find((a) => (a.tenantId ?? "work") === tenantId() && (a.id === ref || a.spec.slug === ref) && canSee(req.user!, a));
 		if (!applet) throw new HttpError(404, "Applet not found");
 		return applet;
 	};
@@ -312,11 +386,15 @@ export function mountApplets(router: Router, deps: AppletDeps) {
 		return { meta, owner };
 	};
 
-	/** Applets the session's owner may change, with their specs, so the agent can edit one. */
+	/** The session's project: the one its applets belong to and the only one its agent sees. */
+	const sessionProject = (meta: SessionMeta) => projectIdOf(meta.cwd, meta.projectId, meta.tenantId ?? "work");
+
+	/** Applets of the session's project its owner may change (or propose changes to), with their specs. */
 	router.get("/applet-bridge/:key", (req, res) => {
 		const { meta, owner } = bridgeOwner(String(req.params.key));
-		const applets = store.data.applets.filter((a) => (a.tenantId ?? "work") === (meta.tenantId ?? "work") && canManage(owner, a));
-		res.json({ applets: applets.map((a) => ({ slug: a.spec.slug, folder: toRel(a.cwd), approved: approved(a), spec: a.draft ?? a.spec })) });
+		const project = sessionProject(meta);
+		const applets = store.data.applets.filter((a) => (a.tenantId ?? "work") === (meta.tenantId ?? "work") && appletProjectId(a) === project && canContribute(owner, a));
+		res.json({ applets: applets.map((a) => ({ slug: a.spec.slug, folder: toRel(a.cwd), approved: approved(a), canApprove: canManage(owner, a), spec: (canManage(owner, a) || a.draftBy === owner.id ? a.draft : undefined) ?? a.spec })) });
 	});
 
 	/** A new applet, or a change to one with the same slug; either waits for approval. */
@@ -327,29 +405,39 @@ export function mountApplets(router: Router, deps: AppletDeps) {
 		const { reason, ...rest } = body;
 		const spec = appletSpec.parse(rest);
 		const tenant = meta.tenantId ?? "work";
+		const project = sessionProject(meta);
 		const at = new Date().toISOString();
 		let applet = store.data.applets.find((a) => a.spec.slug === spec.slug && (a.tenantId ?? "work") === tenant);
-		if (applet && !canManage(owner, applet)) throw new HttpError(409, `The slug “${spec.slug}” belongs to ${store.userById(applet.ownerId)?.username ?? "someone else"}'s applet; pick another`);
+		const ownerName = (a: Applet) => store.userById(a.ownerId)?.username ?? "someone else";
+		if (applet && appletProjectId(applet) !== project) throw new HttpError(409, `The slug “${spec.slug}” is taken by an applet in another project; pick another (its owner can copy it into this project)`);
+		if (applet && !canContribute(owner, applet)) throw new HttpError(409, `The slug “${spec.slug}” belongs to ${ownerName(applet)}'s applet; pick another`);
+		const manager = applet ? canManage(owner, applet) : true;
+		if (applet && !manager && applet.draft && applet.draftBy !== owner.id) {
+			const by = applet.draftBy ? (store.userById(applet.draftBy)?.username ?? "someone") : ownerName(applet);
+			throw new HttpError(409, `A change by ${by} is waiting for review on “${spec.slug}”; try again once ${ownerName(applet)} has approved or discarded it`);
+		}
 		if (applet) {
 			checkDataUpgrade(applet.spec.data, spec.data);
-			if (approved(applet)) applet.draft = spec;
+			// Its owner edits an unapproved applet in place; everything else waits as a draft.
+			if (approved(applet) || !manager) applet.draft = spec;
 			else applet.spec = spec;
-			Object.assign(applet, { version: applet.version + 1, proposedIn: key, note: reason, updatedAt: at });
+			Object.assign(applet, { version: applet.version + 1, proposedIn: key, note: reason, draftBy: applet.draft && !manager ? owner.id : undefined, updatedAt: at });
 		} else {
 			if (store.data.applets.filter((a) => a.ownerId === owner.id).length >= MAX_APPLETS_PER_OWNER) throw new HttpError(429, `${owner.username} already has ${MAX_APPLETS_PER_OWNER} applets; delete one first`);
-			applet = { tenantId: tenant, id: randomUUID(), ownerId: owner.id, cwd: meta.cwd, spec, version: 1, proposedIn: key, note: reason, createdAt: at, updatedAt: at };
+			applet = { tenantId: tenant, id: randomUUID(), projectId: project, ownerId: owner.id, cwd: meta.cwd, spec, version: 1, proposedIn: key, note: reason, createdAt: at, updatedAt: at };
 			store.data.applets.push(applet);
 		}
 		saveNow();
 		changed(applet);
-		void pushToUser(owner.id, { type: "applet", title: "Applet waiting for approval", text: spec.title }).catch(() => {});
+		const reviewer = manager ? owner : (store.userById(applet.ownerId) ?? owner);
+		void pushToUser(reviewer.id, { type: "applet", title: manager ? "Applet waiting for approval" : `${owner.username} proposed a change to an applet`, text: spec.title }).catch(() => {});
 		res.json({
 			id: applet.id,
 			url: `/apps/${spec.slug}`,
 			status: "waiting_for_approval",
 			message: applet.draft
-				? `Saved as a change. The approved version keeps working until ${owner.username} approves the change at /apps/${spec.slug} (or under Applets, the grid icon below the message box).`
-				: `Saved. It can be used after ${owner.username} approves it at /apps/${spec.slug} (or under Applets, the grid icon below the message box).`,
+				? `Saved as a change. The approved version keeps working until ${reviewer.username} approves the change at /apps/${spec.slug} (or under Applets, the grid icon below the message box).`
+				: `Saved. It can be used after ${reviewer.username} approves it at /apps/${spec.slug} (or under Applets, the grid icon below the message box).`,
 		});
 	});
 
@@ -367,8 +455,10 @@ export function mountApplets(router: Router, deps: AppletDeps) {
 		const tenant = meta.tenantId ?? "work";
 		if (!appletDataCredentialValid(key, owner.id, tenant, req.headers.authorization)) throw new HttpError(403, "Invalid applet data credential");
 		if (meta.visibility !== "private" || chatOfSession(key) || meta.memory) throw new HttpError(403, "Use a private agent session for personal applet data");
-		const applet = store.data.applets.find((a) => (a.tenantId ?? "work") === tenant && (a.id === ref || a.spec.slug === ref) && (approved(a) || canManage(owner, a)));
-		if (!applet) throw new HttpError(404, "Applet not found");
+		// Only the session's own project: an agent elsewhere does not reach this applet's records.
+		const project = sessionProject(meta);
+		const applet = store.data.applets.find((a) => (a.tenantId ?? "work") === tenant && (a.id === ref || a.spec.slug === ref) && appletProjectId(a) === project && inProject(owner, a) && (approved(a) || canManage(owner, a)));
+		if (!applet) throw new HttpError(404, "Applet not found in this session's project");
 		return { applet, owner, meta, data: availableData(applet) };
 	};
 	router.post("/applet-data-bridge/:key/read", (req, res) => {
@@ -394,10 +484,13 @@ export function mountApplets(router: Router, deps: AppletDeps) {
 	router.post("/applets/templates/todo-dump", (req, res) => {
 		const user = req.user!;
 		const tenant = tenantId();
-		if (store.data.applets.some((a) => (a.tenantId ?? "work") === tenant && a.spec.slug === todoDump.slug)) throw new HttpError(409, "An applet already uses /apps/todo-dump; it was not changed");
+		const body = z.object({ projectId: z.string().optional() }).strict().parse(req.body ?? {});
+		const projectId = checkProject(body.projectId, user) ?? generalProject(tenant).id;
+		const project = tenantProjects(tenant).find((p) => p.id === projectId)!;
+		if (store.data.applets.some((a) => (a.tenantId ?? "work") === tenant && a.template === "todo-dump" && appletProjectId(a) === projectId)) throw new HttpError(409, `${project.name} already has a Todo Dump; it was not changed`);
 		if (store.data.applets.filter((a) => a.ownerId === user.id).length >= MAX_APPLETS_PER_OWNER) throw new HttpError(429, "You have reached your applet limit");
 		const at = new Date().toISOString();
-		const applet: Applet = { tenantId: tenant, id: randomUUID(), ownerId: user.id, cwd: resolveSafe(""), spec: appletSpec.parse(todoDump), version: 1, createdAt: at, updatedAt: at };
+		const applet: Applet = { tenantId: tenant, id: randomUUID(), projectId, template: "todo-dump", ownerId: user.id, cwd: project.general ? resolveSafe("") : project.cwd, spec: appletSpec.parse(todoDump(freeSlug("todo-dump", tenant))), version: 1, createdAt: at, updatedAt: at };
 		store.data.applets.push(applet);
 		saveNow();
 		changed(applet);
@@ -407,8 +500,8 @@ export function mountApplets(router: Router, deps: AppletDeps) {
 	router.get("/applets/:id/data/views", (req, res) => {
 		const applet = find(req);
 		const data = availableData(applet);
-		const query = z.object({ view: dataId.optional(), offset: z.coerce.number().int().min(0).max(5000).default(0) }).strict().parse(req.query);
-		res.set("Cache-Control", "no-store").json({ views: readAppletViews(dataScope(applet, req.user!), data, query.view, query.offset) });
+		const query = z.object({ view: dataId.optional(), offset: z.coerce.number().int().min(0).max(5000).default(0), sort: dataId.optional(), dir: z.enum(["asc", "desc"]).optional(), q: z.string().max(200).optional() }).strict().parse(req.query);
+		res.set("Cache-Control", "no-store").json({ views: readAppletViews(dataScope(applet, req.user!), data, query.view, query.offset, { sort: query.sort, dir: query.dir, q: query.q }) });
 	});
 
 	router.post("/applets/:id/data/write", (req, res) => {
@@ -427,9 +520,13 @@ export function mountApplets(router: Router, deps: AppletDeps) {
 		res.set("Cache-Control", "no-store").json(result);
 	});
 
+	/** The applets the user can see, or only those of `?project=`. */
 	router.get("/applets", (req, res) => {
 		const user = req.user!;
-		const applets = store.data.applets.filter((a) => canSee(user, a)).sort((a, b) => a.spec.title.localeCompare(b.spec.title));
+		const { project } = z.object({ project: z.string().max(200).optional() }).parse(req.query);
+		const applets = store.data.applets
+			.filter((a) => (a.tenantId ?? "work") === tenantId() && canSee(user, a) && (!project || appletProjectId(a) === project))
+			.sort((a, b) => a.spec.title.localeCompare(b.spec.title));
 		res.json({ applets: applets.map((a) => view(a, user)) });
 	});
 
@@ -448,7 +545,7 @@ export function mountApplets(router: Router, deps: AppletDeps) {
 		const version = z.object({ version: z.number().int() }).parse(req.body).version;
 		if (version !== applet.version) throw new HttpError(409, "The applet changed since you looked at it; review it again");
 		if (applet.draft) applet.spec = applet.draft;
-		Object.assign(applet, { draft: undefined, approvedBy: user.id, approvedAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
+		Object.assign(applet, { draft: undefined, draftBy: undefined, approvedBy: user.id, approvedAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
 		saveNow();
 		changed(applet);
 		res.json({ applet: view(applet, user, true) });
@@ -459,6 +556,7 @@ export function mountApplets(router: Router, deps: AppletDeps) {
 		const applet = find(req);
 		if (!canManage(req.user!, applet)) throw new HttpError(403, "Only its owner or an admin can do that");
 		applet.draft = undefined;
+		applet.draftBy = undefined;
 		saveNow();
 		changed(applet);
 		res.json({ applet: view(applet, req.user!, true) });
@@ -476,7 +574,7 @@ export function mountApplets(router: Router, deps: AppletDeps) {
 		const values = action.noInputs ? {} : checkValues(applet.spec, body.values);
 		const root = resolveSafe("");
 		const prompt = renderPrompt(applet.spec, action.prompt, values, applet.cwd, root);
-		const meta = await deps.createSession(user, { harness: await deps.harnessFor(user), cwd: applet.cwd, name: `🧩 ${applet.spec.title}` });
+		const meta = await deps.createSession(user, { harness: await deps.harnessFor(user), cwd: applet.cwd, projectId: appletProjectId(applet), name: `🧩 ${applet.spec.title}` });
 		store.upsertSession({ ...store.session(meta.key)!, applet: applet.id, ...(applet.spec.data ? { memoryPrivate: true } : {}) });
 		const run: AppletRun = { tenantId: applet.tenantId ?? "work", id: randomUUID(), appletId: applet.id, userId: user.id, action: action.label, values, sessionKey: meta.key, status: "running", startedAt: new Date().toISOString() };
 		store.data.appletRuns.push(run);
@@ -493,6 +591,43 @@ export function mountApplets(router: Router, deps: AppletDeps) {
 			throw error;
 		}
 		res.json({ run: runView(run) });
+	});
+
+	/**
+	 * Share an applet into another project as a copy: the approved version (or, before approval, the
+	 * current one), owned by whoever copies it and running in the target project's folder. Its records,
+	 * runs and later changes are its own; the source's data is never copied.
+	 */
+	router.post("/applets/:id/copy", (req, res) => {
+		const source = find(req);
+		const user = req.user!;
+		if (!canManage(user, source)) throw new HttpError(403, "Only its owner or an admin can share an applet into another project");
+		const body = z.object({ projectId: z.string().min(1), slug: appletSpec.shape.slug.optional(), title: text(80).optional() }).strict().parse(req.body);
+		const tenant = source.tenantId ?? "work";
+		const projectId = checkProject(body.projectId, user)!;
+		const project = tenantProjects(tenant).find((p) => p.id === projectId)!;
+		if (store.data.applets.filter((a) => a.ownerId === user.id).length >= MAX_APPLETS_PER_OWNER) throw new HttpError(429, `You already have ${MAX_APPLETS_PER_OWNER} applets; delete one first`);
+		if (body.slug && store.data.applets.some((a) => (a.tenantId ?? "work") === tenant && a.spec.slug === body.slug)) throw new HttpError(409, `/apps/${body.slug} is taken; pick another`);
+		const slug = body.slug ?? freeSlug(`${source.spec.slug}-${slugify(project.name) || "copy"}`, tenant);
+		const base = structuredClone(source.spec);
+		// Prompts that name the source's slug (to reach its data) now name the copy's.
+		const own = new RegExp(`(?<![a-z0-9-])${source.spec.slug}(?![a-z0-9-])`, "g");
+		const spec = appletSpec.parse({ ...base, slug, ...(body.title ? { title: body.title } : {}), actions: base.actions.map((a) => ("prompt" in a ? { ...a, prompt: a.prompt.replace(own, slug) } : a)) });
+		const promptsChanged = JSON.stringify(spec.actions) !== JSON.stringify(source.spec.actions);
+		const at = new Date().toISOString();
+		const copy: Applet = {
+			tenantId: tenant, id: randomUUID(), projectId, ownerId: user.id, cwd: project.general ? resolveSafe("") : project.cwd, spec, version: 1,
+			copiedFrom: { appletId: source.id, projectId: appletProjectId(source), title: source.spec.title, version: source.version },
+			template: source.template,
+			// Copying what one approved keeps it approved, unless its prompts had to change.
+			...(approved(source) && !promptsChanged ? { approvedBy: user.id, approvedAt: at } : {}),
+			note: `Copied from “${source.spec.title}” by ${user.username}${promptsChanged ? "; its prompts now name this copy's slug, so review them" : ""}`,
+			createdAt: at, updatedAt: at,
+		};
+		store.data.applets.push(copy);
+		saveNow();
+		changed(copy);
+		res.json({ applet: view(copy, user, true) });
 	});
 
 	router.delete("/applets/:id", (req, res) => {

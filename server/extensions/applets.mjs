@@ -32,16 +32,20 @@ export default function (pi) {
   const oneOf = (...values) => ({ type: "string", enum: values });
   const bool = { type: "boolean" };
   const scalar = { anyOf: [text(20000), { type: "number" }, bool, { type: "null" }] };
+  const column = shape({ key: id, label: text(120) });
   const data = shape({
     collections: array(shape({ id, columns: dict(oneOf("text", "number", "boolean", "date")) }), 8),
     reads: array({ anyOf: [
-      shape({ id, collection: id, type: { const: "rows" }, columns: array(id, 20), where: dict(scalar), order: oneOf("newest", "oldest") }, ["id", "collection", "type", "columns"]),
-      shape({ id, collection: id, type: { const: "summary" }, groupBy: id, bucket: oneOf("day", "month"), metrics: array(shape({ id, op: oneOf("count", "sum", "avg", "gapDays"), column: id }, ["id", "op"]), 6), where: dict(scalar), sort: oneOf("group", "value") }, ["id", "collection", "type", "groupBy", "metrics"]),
+      shape({ id, collection: id, type: { const: "rows" }, columns: array(id, 20), where: dict(scalar), order: oneOf("newest", "oldest"), agent: bool }, ["id", "collection", "type", "columns"]),
+      shape({ id, collection: id, type: { const: "summary" }, groupBy: id, bucket: oneOf("day", "month"), metrics: array(shape({ id, op: oneOf("count", "sum", "avg", "gapDays"), column: id }, ["id", "op"]), 6), where: dict(scalar), sort: oneOf("group", "value"), agent: bool }, ["id", "collection", "type", "metrics"]),
     ] }, 16),
     writes: array(shape({ id, collection: id, type: oneOf("insert", "update", "delete"), columns: array(id, 20), agent: bool, ifEmpty: id }, ["id", "collection", "type", "columns"]), 16),
     views: array({ anyOf: [
-      shape({ id, title: text(120), read: id, type: { const: "table" }, columns: array(shape({ key: id, label: text(120) }), 20) }),
-      shape({ id, title: text(120), read: id, type: { const: "chart" }, chart: oneOf("bar", "line"), x: id, y: id, label: text(120), unit: text(30) }, ["id", "title", "read", "type", "chart", "x", "y", "label"]),
+      shape({ id, title: text(120), read: id, type: { const: "table" }, columns: array(column, 20) }),
+      shape({ id, title: text(120), read: id, type: { const: "datatable" }, columns: array(column, 20), search: array(id, 10), sortable: bool, pageSize: { type: "integer", minimum: 5, maximum: 50 }, rowActions: array(id, 3) }, ["id", "title", "read", "type", "columns"]),
+      shape({ id, title: text(120), read: id, type: { const: "list" }, primary: id, secondary: id, badge: id, details: array(column, 6) }, ["id", "title", "read", "type", "primary"]),
+      shape({ id, title: text(120), read: id, type: { const: "stat" }, items: array(shape({ key: id, label: text(120), unit: text(30) }, ["key", "label"]), 6) }),
+      shape({ id, title: text(120), read: id, type: { const: "chart" }, chart: oneOf("bar", "line"), x: id, y: id, label: text(120), series: array(column, 6), stacked: bool, unit: text(30) }, ["id", "title", "read", "type", "chart", "x"]),
     ] }, 8),
   });
 
@@ -52,7 +56,9 @@ export default function (pi) {
       "Save a small form (an \"applet\") the user can open any time at /apps/<slug> to run a task again without typing it out, e.g. a document translator with a file picker and a language dropdown.",
       "Use it when the user asks for an applet, app, form or button for a repeatable task. Fields come from a fixed set: markdown (help text), text, textarea, number, select (multiple: true for several), radio, checkbox, file (accept: [\".docx\"], multiple), folder.",
       "A button with prompt starts a new agent session in this folder with the filled-in prompt. For buttons that do not use an agent, omit prompt and use type: open_url with an absolute HTTP(S) url, copy_text with literal text, or reset_form to restore field defaults. These actions run directly in the browser; their payloads are not templates.",
-      "For SQLite-backed applets, add data with typed collections, named reads and writes, and tables or charts bound to reads. No raw SQL. Each user has separate data. Records have numeric id and UTC createdAt. A data_write button maps write column IDs to form field IDs (include id for update/delete); reset clears only mapped inputs; section puts secondary controls in a collapsible group. Writes with agent:true are only for applet_data_write. Date values use YYYY-MM-DD. A rows read projects columns; a summary groups non-null values, optionally by day/month for dates, and computes count, sum, avg, or gapDays (mean interval between dated events). Existing collections and columns may only be extended. See docs/applets.md.",
+      "An applet belongs to this session's project: only its members see it, and its agents reach only that project's applets.",
+      "For SQLite-backed applets, add data with typed collections, named reads and writes, and views bound to reads. No raw SQL. Each user has separate data. Records have numeric id and UTC createdAt. A data_write button maps write column IDs to form field IDs (include id for update/delete); reset clears only mapped inputs; section puts secondary controls in a collapsible group. Writes with agent:true are only for applet_data_write; reads are closed to agents unless marked agent:true (open only what a prompt button needs). Date values use YYYY-MM-DD. A rows read projects columns; a summary groups non-null values (omit groupBy for one row of totals), optionally by day/month for dates, and computes count, sum, avg, or gapDays (mean interval between dated events). Existing collections and columns may only be extended.",
+      "Views: table (a simple list of columns); datatable (a rows read with search over text/date columns, sortable headers, pageSize, and rowActions naming data_write buttons: a delete runs on the row, an update fills the form from it; the read must include id and the button's id field must be a number field); list (cards: primary, secondary, badge, details); stat (big numbers from the first row, e.g. an ungrouped summary); chart (bar or line against x: y with label for one series, or series [{key,label}] for several, stacked for bars). See docs/applets.md.",
       "For prompt buttons (noInputs:true ignores all form fields):",
       "- {{fieldId}} is the value; file and folder paths are relative to this folder, in backticks; lists are comma-separated; checkboxes are yes/no.",
       "- {{#fieldId}}…{{/fieldId}} is kept only when the field is set (checked, non-empty); {{^fieldId}}…{{/fieldId}} only when it is not.",
@@ -119,7 +125,7 @@ export default function (pi) {
   pi.registerTool({
     name: "list_applets",
     label: "List applets",
-    description: "List the applets the user may change, with their current specs (a change waiting for approval is shown in place of the approved version). Use before changing one with propose_applet.",
+    description: "List the applets of this project the user may change or propose changes to, with their current specs (a change waiting for approval is shown in place of the approved version; canApprove is false where the owner reviews your change). Use before changing one with propose_applet.",
     parameters: { type: "object", additionalProperties: false, properties: {} },
     execute: (_toolCallId, _params, signal) => call("GET", undefined, signal),
   });

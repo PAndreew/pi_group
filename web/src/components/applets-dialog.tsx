@@ -6,17 +6,19 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { api, type Applet } from "@/lib/api"
 import { useNav } from "@/lib/nav"
+import { useProjects } from "@/lib/projects"
 import { subscribeUserEvents } from "@/lib/user-stream"
 
-/** The applets of this tenant (plus the user's own that wait for approval); each opens its page. */
+/** The applets of the active project (plus the user's own that wait for approval); each opens its page. */
 export function AppletsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t: tr } = useLocale()
   const nav = useNav()
   const [applets, setApplets] = useState<Applet[]>()
   const [error, setError] = useState<string>()
   const [installing, setInstalling] = useState(false)
+  const project = useProjects().active
 
-  const load = useCallback(() => api.applets().then(({ applets }) => (setApplets(applets), setError(undefined)), (e: Error) => setError(e.message)), [])
+  const load = useCallback(() => api.applets(project?.id).then(({ applets }) => (setApplets(applets), setError(undefined)), (e: Error) => setError(e.message)), [project?.id])
   useEffect(() => {
     if (!open) return
     void load()
@@ -31,7 +33,7 @@ export function AppletsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
   const install = async () => {
     setInstalling(true)
     try {
-      const { applet } = await api.installTodoDump()
+      const { applet } = await api.installTodoDump(project?.id)
       launch(applet)
     } catch (e) {
       setError((e as Error).message)
@@ -44,13 +46,13 @@ export function AppletsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[85dvh] min-w-0 flex-col sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{tr("ui.applets-29dfcc")}</DialogTitle>
+          <DialogTitle>{project ? tr("applets.inProject", { project: project.name }) : tr("ui.applets-29dfcc")}</DialogTitle>
           <DialogDescription>{tr("ui.forms-and-dashboards-for-tasks-you--68e0a2")}</DialogDescription>
         </DialogHeader>
         <div className="-mx-2 grid min-h-0 min-w-0 grid-cols-1 gap-2 overflow-y-auto px-2">
           {error && <p className="text-sm text-destructive">{error}</p>}
           {!applets && !error && <Loader2 className="mx-auto animate-spin text-muted-foreground" />}
-          {applets && !applets.some((a) => a.slug === "todo-dump") && (
+          {applets && !applets.some((a) => a.template === "todo-dump") && (
             <Button type="button" variant="outline" disabled={installing} onClick={() => void install()}>{tr("ui.add-todo-dump-2deb54")}</Button>
           )}
           {applets?.length === 0 && (

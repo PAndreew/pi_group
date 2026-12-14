@@ -205,7 +205,11 @@ test("agents propose applets that the tenant can use once the owner approves the
 		assert.equal((await asOwner("POST", `${todo}/data/write`, { action: "correct", values: { record: 3, kind: "purchase", item: "coffee", date: "2026-11-13" } })).status, 200);
 		assert.equal((await classify(3, "note", null, null)).body.changed, false);
 		assert.deepEqual((await agentData("read", { read: "pending" })).body.rows, []);
-		assert.deepEqual((await agentData("read", { read: "frequency" })).body.rows, [{ item: "coffee", count: 2, days: 10 }]);
+		// Reads without agent: true stay out of agent sessions; the browser still shows them.
+		const closed = await agentData("read", { read: "frequency" });
+		assert.equal(closed.status, 404);
+		assert.match(closed.body.error, /not open to agents/);
+		assert.deepEqual((await asOwner("GET", `${todo}/data/views`)).body.views.gaps.rows, [{ item: "coffee", count: 2, days: 10 }]);
 		assert.deepEqual((await asOwner("GET", `${todo}/data/views`)).body.views.monthly.rows, [{ purchasedOn: "2026-11", count: 2 }]);
 		assert.equal((await agentData("write", { write: "capture", values: { entry: "not agent-enabled" } })).status, 404);
 		assert.equal((await asOther("POST", `${todo}/data/write`, { action: "remove", values: { record: 1 } })).status, 404);
@@ -220,7 +224,7 @@ test("agents propose applets that the tenant can use once the owner approves the
 		assert.equal((await asOwner("GET", `${todo}/data/views`)).body.views.inbox.rows.length, 3);
 		assert.equal((await asOwner("POST", `${todo}/approve`, { version: 2 })).status, 200);
 		assert.deepEqual((await asOwner("GET", `${todo}/data/views`)).body.views, {});
-		assert.deepEqual((await agentData("read", { read: "frequency" })).body.rows, [{ item: "coffee", count: 2, days: 10 }]);
+		assert.deepEqual((await agentData("read", { read: "pending" })).body.rows, []);
 		assert.equal((await asOwner("DELETE", todo)).status, 200);
 		assert.equal((await asOwner("POST", "/applets/templates/todo-dump")).status, 200);
 		assert.equal((await asOwner("POST", `${todo}/approve`, { version: 1 })).status, 200);
@@ -231,7 +235,12 @@ test("agents propose applets that the tenant can use once the owner approves the
 		store.upsertSession({ key: "fake:other", harness: "fake", id: "other", cwd: dir, ownerId: other.id });
 		const otherToken = interactionEnvironment("fake:other").BEEZY_INTERACTION_TOKEN;
 		const hijack = await fetch(`${url}/applet-bridge/fake%3Aother`, { method: "POST", headers: { Authorization: `Bearer ${otherToken}`, "Content-Type": "application/json" }, body: JSON.stringify(translator) });
-		assert.equal(hijack.status, 409);
+		// …but a member of its project can propose a change, which waits for the owner.
+		assert.equal(hijack.status, 200);
+		const proposal = (await asOwner("GET", `/applets/${applet.id}`)).body.applet;
+		assert.equal(proposal.draftBy, other.username);
+		assert.equal((await asOther("POST", `/applets/${applet.id}/approve`, { version: proposal.version })).status, 403);
+		assert.equal((await asOwner("DELETE", `/applets/${applet.id}/draft`)).status, 200);
 		assert.equal((await asOther("DELETE", `/applets/${applet.id}`)).status, 403);
 		assert.equal((await asOwner("DELETE", `/applets/${applet.id}`)).status, 200);
 		assert.deepEqual((await asOther("GET", "/applets")).body.applets, []);

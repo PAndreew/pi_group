@@ -1,5 +1,5 @@
 import { useLocale } from "@/lib/i18n"
-import { ArrowUp, CheckCircle2, CircleSlash, Copy, ExternalLink, File, Folder, FolderOpen, LayoutGrid, Loader2, Play, RotateCcw, Save, ShieldCheck, Trash2, Upload, X, XCircle } from "lucide-react"
+import { ArrowUp, CheckCircle2, CircleSlash, Copy, CopyPlus, ExternalLink, File, Folder, FolderOpen, GitFork, LayoutGrid, Loader2, Play, RotateCcw, Save, ShieldCheck, Trash2, Upload, X, XCircle } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Markdown } from "@/components/markdown"
@@ -11,15 +11,18 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { copyText } from "@/lib/clipboard"
-import { api, type Applet, type AppletField, type AppletRun, type AppletSpec, type FsEntry } from "@/lib/api"
+import { api, type Applet, type AppletDataValue, type AppletField, type AppletRun, type AppletSpec, type FsEntry } from "@/lib/api"
 import { uploadDir } from "@/lib/attachments"
 import { useNav } from "@/lib/nav"
+import { useProjects } from "@/lib/projects"
 import { subscribeUserEvents } from "@/lib/user-stream"
 import { cn } from "@/lib/utils"
 
 type Value = string | number | boolean | string[]
 type Values = Record<string, Value>
 type InputField = Exclude<AppletField, { type: "markdown" }>
+/** Values a datatable row puts into the form (for an update button), and the section to open. */
+type Prefill = { values: Values; section?: string; nonce: number }
 
 const when = (iso: string) => new Date(iso).toLocaleString([], { dateStyle: "short", timeStyle: "short" })
 const many = (field: InputField) => (field.type === "select" || field.type === "file") && Boolean(field.multiple)
@@ -221,10 +224,18 @@ function FieldInput({ field, value, folder, disabled, onChange }: { field: Input
 }
 
 /** The applet's form; `onRun` is left out to show it as a preview. */
-function AppletForm({ spec, folder, onRun }: { spec: AppletSpec; folder: string; onRun?: (action: string, values: Values) => Promise<boolean> }) {
+function AppletForm({ spec, folder, onRun, prefill }: { spec: AppletSpec; folder: string; onRun?: (action: string, values: Values) => Promise<boolean>; prefill?: Prefill }) {
   const { t: tr } = useLocale()
   const [values, setValues] = useState(() => initialValues(spec))
   const [busy, setBusy] = useState<string>()
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  const formRef = useRef<HTMLFormElement>(null)
+  useEffect(() => {
+    if (!prefill) return
+    setValues((all) => ({ ...all, ...prefill.values }))
+    if (prefill.section) setOpen((all) => new Set(all).add(prefill.section!))
+    formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+  }, [prefill])
   const disabled = !onRun || Boolean(busy)
   const inputs = spec.fields.filter((f): f is InputField => f.type !== "markdown")
   const missing = inputs.filter((f) => f.type !== "checkbox" && !f.optional && blank(values[f.id]))
@@ -318,11 +329,14 @@ function AppletForm({ spec, folder, onRun }: { spec: AppletSpec; folder: string;
       </div>
   )
   return (
-    <form className="grid grid-cols-1 gap-4" onSubmit={(e) => e.preventDefault()}>
+    <form ref={formRef} className="grid scroll-mt-4 grid-cols-1 gap-4" onSubmit={(e) => e.preventDefault()}>
       {renderFields()}
       {main.length > 0 && renderActions(main)}
       {[...sections].map(([section, actions]) => (
-        <details key={section} className="rounded-md border px-3 py-2">
+        <details key={section} className="rounded-md border px-3 py-2" open={open.has(section)} onToggle={(e) => {
+          const isOpen = (e.currentTarget as HTMLDetailsElement).open
+          setOpen((all) => { const next = new Set(all); if (isOpen) next.add(section); else next.delete(section); return next })
+        }}>
           <summary className="cursor-pointer text-sm font-medium">{section}</summary>
           <div className="mt-3 grid gap-4">{renderFields(section)}{renderActions(actions)}</div>
         </details>
@@ -390,6 +404,68 @@ function ActionPreview({ spec }: { spec: AppletSpec }) {
   )
 }
 
+/** Share an applet into another project: a copy there, with its own data, runs and changes. */
+function CopyDialog({ applet, open, onOpenChange }: { applet: Applet; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { t: tr } = useLocale()
+  const nav = useNav()
+  const { projects, setActive } = useProjects()
+  const [projectId, setProjectId] = useState<string>()
+  const [slug, setSlug] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  useEffect(() => {
+    if (!open) return
+    setProjectId(projects.find((p) => p.id !== applet.projectId)?.id)
+    setSlug("")
+    setError(undefined)
+  }, [open, projects, applet.projectId])
+  const copy = async () => {
+    if (!projectId) return
+    setBusy(true)
+    setError(undefined)
+    try {
+      const { applet: made } = await api.copyApplet(applet.id, { projectId, slug: slug.trim() || undefined })
+      toast.success(tr("applets.copied", { project: made.projectName }))
+      onOpenChange(false)
+      setActive(made.projectId)
+      nav.openApplet(made.slug)
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{tr("applets.copyTitle", { title: applet.title })}</DialogTitle>
+          <DialogDescription>{tr("applets.copyHelp")}</DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3">
+          <div className="grid gap-1.5">
+            <Label htmlFor="applet-copy-project">{tr("applets.copyProject")}</Label>
+            <Select value={projectId} onValueChange={setProjectId}>
+              <SelectTrigger id="applet-copy-project" className="w-full"><SelectValue placeholder={tr("ui.choose-c3b69e")} /></SelectTrigger>
+              <SelectContent>
+                {projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}{p.id === applet.projectId ? ` · ${tr("applets.thisProject")}` : ""}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="applet-copy-slug">{tr("applets.copySlug")} <span className="font-normal text-muted-foreground">{tr("ui.optional-b16c7a")}</span></Label>
+            <Input id="applet-copy-slug" value={slug} onChange={(e) => setSlug(e.target.value.toLowerCase())} placeholder={`${applet.slug}-…`} />
+          </div>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        </div>
+        <DialogFooter>
+          <Button disabled={busy || !projectId} onClick={() => void copy()}>{busy ? <Loader2 className="animate-spin" /> : <CopyPlus />} {tr("applets.copyAction")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 /** An applet's page (/apps/<slug>): its form, approval for its owner, and the signed-in user's runs. */
 export function AppletView({ slug, header }: { slug: string; header?: React.ReactNode }) {
   const { t: tr } = useLocale()
@@ -400,6 +476,8 @@ export function AppletView({ slug, header }: { slug: string; header?: React.Reac
   const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [copying, setCopying] = useState(false)
+  const [prefill, setPrefill] = useState<Prefill>()
 
   const load = useCallback(
     () =>
@@ -452,6 +530,20 @@ export function AppletView({ slug, header }: { slug: string; header?: React.Reac
     }
   }
 
+  /** A datatable row button: a delete runs on that record; an update fills the form from it. */
+  const rowAction = (actionId: string, row: Record<string, AppletDataValue>) => {
+    if (!applet) return
+    const action = applet.spec.actions.find((a) => a.id === actionId)
+    if (!action || !("type" in action) || action.type !== "data_write") return
+    const op = applet.spec.data?.writes.find((w) => w.id === action.write)
+    if (op?.type === "delete") {
+      if (window.confirm(tr("applets.confirmDelete", { id: String(row.id) }))) void run(actionId, { [action.fields.id]: Number(row.id) })
+      return
+    }
+    const values = Object.fromEntries(Object.entries(action.fields).filter(([column]) => column in row).map(([column, field]) => [field, row[column] ?? ""])) as Values
+    setPrefill({ values, section: action.section, nonce: Date.now() })
+  }
+
   const remove = () =>
     act(async () => {
       await api.deleteApplet(applet!.id)
@@ -466,8 +558,14 @@ export function AppletView({ slug, header }: { slug: string; header?: React.Reac
         <LayoutGrid className="ml-1 size-4 shrink-0 text-muted-foreground" />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-medium">{applet?.title ?? slug}</h2>
-          {applet && <p className="truncate text-[11px] text-muted-foreground">/apps/{applet.slug} · runs in /{applet.folder} · by {applet.owner}</p>}
+          {applet && <p className="truncate text-[11px] text-muted-foreground">{applet.projectName} · /apps/{applet.slug} · runs in /{applet.folder} · by {applet.owner}</p>}
         </div>
+        {applet?.canManage && (
+          <Button size="sm" variant="ghost" onClick={() => setCopying(true)} disabled={busy} title={tr("applets.copyHelp")}>
+            <CopyPlus /> <span className="sr-only sm:not-sr-only">{tr("applets.share")}</span>
+          </Button>
+        )}
+        {applet?.canManage && <CopyDialog applet={applet} open={copying} onOpenChange={setCopying} />}
         {applet?.canManage && (
           <Button size="sm" variant={confirmDelete ? "destructive" : "ghost"} onClick={() => (confirmDelete ? void remove() : setConfirmDelete(true))} onBlur={() => setConfirmDelete(false)} disabled={busy}>
             <Trash2 /> {confirmDelete ? (applet.spec.data ? "Delete applet and all saved data" : "Delete for good") : <span className="sr-only sm:not-sr-only">{tr("ui.delete-f6fdbe")}</span>}
@@ -481,10 +579,19 @@ export function AppletView({ slug, header }: { slug: string; header?: React.Reac
           {applet && (
             <>
               {applet.description && <p className="text-sm text-muted-foreground">{applet.description}</p>}
+              {applet.copiedFrom && (
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <GitFork className="size-3.5 shrink-0" />
+                  {applet.copiedFrom.slug ? (
+                    <button type="button" className="underline underline-offset-2" onClick={() => nav.openApplet(applet.copiedFrom!.slug!)}>{tr("applets.copiedFrom", { title: applet.copiedFrom.title })}</button>
+                  ) : tr("applets.copiedFrom", { title: applet.copiedFrom.title })}
+                  {applet.copiedFrom.project && <span>· {applet.copiedFrom.project}</span>}
+                </p>
+              )}
               {applet.canManage && (!applet.approved || applet.draft) && (
                 <section className="grid gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
                   <p>
-                    {applet.approved ? "The agent proposed a change. The approved version below keeps working until you approve it." : "Nobody can use this applet until you approve it."} {tr("ui.review-what-each-button-does-below--377794")}
+                    {applet.draftBy ? tr("applets.changeBy", { name: applet.draftBy }) : applet.approved ? "The agent proposed a change. The approved version below keeps working until you approve it." : "Nobody can use this applet until you approve it."} {tr("ui.review-what-each-button-does-below--377794")}
                   </p>
                   {(applet.note || applet.proposedIn) && (
                     <p className="text-xs text-muted-foreground">
@@ -495,10 +602,10 @@ export function AppletView({ slug, header }: { slug: string; header?: React.Reac
                             {applet.proposedIn.name}
                           </button>
                         </>
-                      ) : (
+                      ) : applet.copiedFrom ? null : (
                         "Proposed by an agent"
                       )}
-                      {applet.note && <>: {applet.note}</>}
+                      {applet.note && <>{applet.proposedIn || !applet.copiedFrom ? ": " : ""}{applet.note}</>}
                     </p>
                   )}
                   {applet.draft && (
@@ -521,10 +628,10 @@ export function AppletView({ slug, header }: { slug: string; header?: React.Reac
                 </section>
               )}
               <section className="rounded-lg border bg-card p-4">
-                <AppletForm key={`${applet.id}-${applet.approvedAt}`} spec={applet.spec} folder={applet.folder} onRun={applet.approved ? run : undefined} />
+                <AppletForm key={`${applet.id}-${applet.approvedAt}`} spec={applet.spec} folder={applet.folder} onRun={applet.approved ? run : undefined} prefill={prefill} />
               </section>
               {applet.approved && Boolean(applet.spec.data?.views.length) && (
-                <AppletDataViews key={`${applet.id}-${applet.approvedAt}`} applet={applet.id} views={applet.spec.data!.views} revision={dataRevision} />
+                <AppletDataViews key={`${applet.id}-${applet.approvedAt}`} applet={applet.id} spec={applet.spec} revision={dataRevision} onRowAction={rowAction} />
               )}
               {runs.length > 0 && (
                 <section className="grid grid-cols-1 gap-2">

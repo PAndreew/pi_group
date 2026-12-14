@@ -471,15 +471,21 @@ export interface AppletSpec {
     | { type: "copy_text"; text: string }
     | { type: "reset_form" }
   ))[]
-  data?: { views: AppletDataView[]; writes: { id: string; type: "insert" | "update" | "delete" }[] }
+  data?: { views: AppletDataView[]; writes: { id: string; type: "insert" | "update" | "delete"; columns: string[] }[] }
 }
 
 export type AppletDataValue = string | number | boolean | null
-export type AppletDataPage = { rows: Record<string, AppletDataValue>[]; nextOffset: number | null }
+/** One page of a view's read; a datatable also gets the number of matching records. */
+export type AppletDataPage = { rows: Record<string, AppletDataValue>[]; nextOffset: number | null; total?: number }
+type AppletColumn = { key: string; label: string }
 export type AppletDataView = { id: string; title: string; read: string } & (
-  | { type: "table"; columns: { key: string; label: string }[] }
-  | { type: "chart"; chart: "bar" | "line"; x: string; y: string; label: string; unit?: string }
+  | { type: "table"; columns: AppletColumn[] }
+  | { type: "datatable"; columns: AppletColumn[]; search?: string[]; sortable?: boolean; pageSize?: number; rowActions?: string[] }
+  | { type: "list"; primary: string; secondary?: string; badge?: string; details?: AppletColumn[] }
+  | { type: "stat"; items: (AppletColumn & { unit?: string })[] }
+  | { type: "chart"; chart: "bar" | "line"; x: string; y?: string; label?: string; series?: AppletColumn[]; stacked?: boolean; unit?: string }
 )
+export type AppletTableQuery = { offset?: number; sort?: string; dir?: "asc" | "desc"; q?: string }
 
 /** A form an agent designed, or a template, with approved buttons and optional data views. */
 export interface Applet {
@@ -496,6 +502,14 @@ export interface Applet {
   /** A change waiting for approval while the approved version keeps running. */
   hasDraft: boolean
   canManage: boolean
+  /** The project it belongs to; only its members see it. */
+  projectId: string
+  projectName: string
+  template?: "todo-dump"
+  /** Who proposed the waiting change, when it was not the owner. */
+  draftBy?: string
+  /** The applet it was copied from; slug and project only when the viewer can open them. */
+  copiedFrom?: { title: string; version: number; slug?: string; project?: string }
   note?: string
   proposedIn?: JobSessionRef
   createdAt: string
@@ -780,13 +794,23 @@ export const api = {
   approveJob: (id: string) => request<{ job: Job }>("POST", `/api/jobs/${enc(id)}/approve`),
   runJob: (id: string) => request<{ job: Job }>("POST", `/api/jobs/${enc(id)}/run`),
   deleteJob: (id: string) => request("DELETE", `/api/jobs/${enc(id)}`),
-  applets: () => request<{ applets: Applet[] }>("GET", "/api/applets"),
+  applets: (projectId?: string) => request<{ applets: Applet[] }>("GET", `/api/applets${projectId ? `?project=${enc(projectId)}` : ""}`),
   applet: (ref: string) => request<{ applet: Applet & { spec: AppletSpec }; runs: AppletRun[] }>("GET", `/api/applets/${enc(ref)}`),
   approveApplet: (id: string, version: number) => request<{ applet: Applet }>("POST", `/api/applets/${enc(id)}/approve`, { version }),
   discardAppletDraft: (id: string) => request<{ applet: Applet }>("DELETE", `/api/applets/${enc(id)}/draft`),
   runApplet: (id: string, action: string, values: Record<string, unknown>) => request<{ run: AppletRun }>("POST", `/api/applets/${enc(id)}/run`, { action, values }),
-  installTodoDump: () => request<{ applet: Applet }>("POST", "/api/applets/templates/todo-dump"),
-  appletDataViews: (id: string, view?: string, offset = 0) => request<{ views: Record<string, AppletDataPage> }>("GET", `/api/applets/${enc(id)}/data/views${view ? `?view=${enc(view)}&offset=${offset}` : ""}`),
+  installTodoDump: (projectId?: string) => request<{ applet: Applet }>("POST", "/api/applets/templates/todo-dump", { projectId }),
+  copyApplet: (id: string, body: { projectId: string; slug?: string; title?: string }) => request<{ applet: Applet & { spec: AppletSpec } }>("POST", `/api/applets/${enc(id)}/copy`, body),
+  appletDataViews: (id: string, view?: string, query: AppletTableQuery = {}) => {
+    const params = new URLSearchParams()
+    if (view) params.set("view", view)
+    if (view && query.offset) params.set("offset", String(query.offset))
+    if (view && query.sort) params.set("sort", query.sort)
+    if (view && query.dir) params.set("dir", query.dir)
+    if (view && query.q) params.set("q", query.q)
+    const search = params.toString()
+    return request<{ views: Record<string, AppletDataPage> }>("GET", `/api/applets/${enc(id)}/data/views${search ? `?${search}` : ""}`)
+  },
   writeAppletData: (id: string, action: string, values: Record<string, unknown>) => request<{ id: number; changed: boolean }>("POST", `/api/applets/${enc(id)}/data/write`, { action, values }),
   deleteApplet: (id: string) => request("DELETE", `/api/applets/${enc(id)}`),
   deleteSessions: (keys: string[]) => request<{ deleted: string[]; skipped: { key: string; reason: string }[] }>("POST", "/api/sessions/batch-delete", { keys }),

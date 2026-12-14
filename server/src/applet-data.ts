@@ -12,20 +12,42 @@ const mapping = z.record(dataId, dataId);
 const collection = z.object({ id: dataId, columns: z.record(dataId, columnType) }).strict();
 const write = z.object({ id: dataId, collection: dataId, type: z.enum(["insert", "update", "delete"]), columns: z.array(dataId).max(20), agent: z.boolean().optional(), ifEmpty: dataId.optional() }).strict();
 const metric = z.object({ id: dataId, op: z.enum(["count", "sum", "avg", "gapDays"]), column: dataId.optional() }).strict();
-const source = { id: dataId, collection: dataId, where: z.record(dataId, scalar).optional() };
+// `agent: true` opts a read in to applet_data_read; without it, records stay out of agent sessions.
+const source = { id: dataId, collection: dataId, where: z.record(dataId, scalar).optional(), agent: z.boolean().optional() };
 const read = z.discriminatedUnion("type", [
 	z.object({ ...source, type: z.literal("rows"), columns: z.array(dataId).min(1).max(20), order: z.enum(["newest", "oldest"]).optional() }).strict(),
-	z.object({ ...source, type: z.literal("summary"), groupBy: dataId, bucket: z.enum(["day", "month"]).optional(), metrics: z.array(metric).min(1).max(6), sort: z.enum(["group", "value"]).optional() }).strict(),
+	// Without groupBy a summary is one row of totals (for stat views).
+	z.object({ ...source, type: z.literal("summary"), groupBy: dataId.optional(), bucket: z.enum(["day", "month"]).optional(), metrics: z.array(metric).min(1).max(6), sort: z.enum(["group", "value"]).optional() }).strict(),
 ]);
+const column = z.object({ key: dataId, label }).strict();
+const columns = z.array(column).min(1).max(20);
+const viewBase = { id: dataId, title: label, read: dataId };
 const view = z.discriminatedUnion("type", [
-	z.object({ id: dataId, title: label, read: dataId, type: z.literal("table"), columns: z.array(z.object({ key: dataId, label }).strict()).min(1).max(20) }).strict(),
-	z.object({ id: dataId, title: label, read: dataId, type: z.literal("chart"), chart: z.enum(["bar", "line"]), x: dataId, y: dataId, label, unit: z.string().max(30).optional() }).strict(),
+	z.object({ ...viewBase, type: z.literal("table"), columns }).strict(),
+	z.object({
+		...viewBase, type: z.literal("chart"), chart: z.enum(["bar", "line"]), x: dataId,
+		// One series (y + label) or several (series); stacked adds bars up.
+		y: dataId.optional(), label: label.optional(), series: z.array(column).min(1).max(6).optional(),
+		stacked: z.boolean().optional(), unit: z.string().max(30).optional(),
+	}).strict(),
+	z.object({ ...viewBase, type: z.literal("stat"), items: z.array(column.extend({ unit: z.string().max(30).optional() }).strict()).min(1).max(6) }).strict(),
+	z.object({ ...viewBase, type: z.literal("list"), primary: dataId, secondary: dataId.optional(), badge: dataId.optional(), details: z.array(column).max(6).optional() }).strict(),
+	z.object({
+		...viewBase, type: z.literal("datatable"), columns,
+		/** Text or date columns the search box looks in; none hides it. */
+		search: z.array(dataId).max(10).optional(),
+		sortable: z.boolean().optional(),
+		pageSize: z.number().int().min(5).max(50).optional(),
+		/** data_write buttons offered on each row: a delete runs at once, an update fills the form. */
+		rowActions: z.array(dataId).max(3).optional(),
+	}).strict(),
 ]);
 export const dataSpec = z.object({ collections: z.array(collection).min(1).max(8), reads: z.array(read).max(16), writes: z.array(write).max(16), views: z.array(view).max(8) }).strict();
 export const dataAction = { type: z.literal("data_write"), write: dataId, fields: mapping, reset: z.boolean().optional(), section: label.optional() };
 export const readPage = z.object({ limit: z.number().int().min(1).max(50).default(20), offset: z.number().int().min(0).max(5000).default(0) });
 export type DataSpec = z.infer<typeof dataSpec>;
 export type DataWrite = z.infer<typeof write>;
+export type DataView = z.infer<typeof view>;
 type DataRead = z.infer<typeof read>;
 type Scalar = z.infer<typeof scalar>;
 type ColumnType = z.infer<typeof columnType>;
@@ -49,7 +71,7 @@ export function validateDataSpec(data: DataSpec, issue: (message: string) => voi
 		if ((op.type === "delete") !== (op.columns.length === 0)) issue(`Only delete writes take no columns: ${op.id}`);
 		if (op.ifEmpty && (op.type !== "update" || !c || !owns(c.columns, op.ifEmpty))) issue(`Invalid ifEmpty guard on ${op.id}`);
 	}
-	const results = new Map<string, Map<string, ColumnType>>();
+	const results = new Map<string, { type: DataRead["type"]; output: Map<string, ColumnType> }>();
 	for (const q of data.reads) {
 		const c = data.collections.find((c) => c.id === q.collection);
 		if (!c) { issue(`Read ${q.id} names an unknown collection`); continue; }
@@ -67,20 +89,49 @@ export function validateDataSpec(data: DataSpec, issue: (message: string) => voi
 				else output.set(k, type);
 			}
 		} else {
-			const type = columns.get(q.groupBy);
-			if (!type || (q.bucket && type !== "date")) issue(`Invalid grouping on ${q.id}`);
-			else output.set(q.groupBy, type);
+			if (q.groupBy !== undefined) {
+				const type = columns.get(q.groupBy);
+				if (!type || (q.bucket && type !== "date")) issue(`Invalid grouping on ${q.id}`);
+				else output.set(q.groupBy, type);
+			} else if (q.bucket || q.sort) issue(`Read ${q.id} needs groupBy for bucket or sort`);
 			for (const m of q.metrics) {
 				const metricType = m.column ? columns.get(m.column) : undefined;
 				if (output.has(m.id) || (m.op === "count" ? m.column !== undefined : metricType !== (m.op === "gapDays" ? "date" : "number"))) issue(`Invalid metric ${m.id} on ${q.id}`);
 				output.set(m.id, "number");
 			}
 		}
-		results.set(q.id, output);
+		results.set(q.id, { type: q.type, output });
 	}
 	for (const v of data.views) {
-		const output = results.get(v.read);
-		if (!output || (v.type === "table" ? v.columns.some((c) => !output.has(c.key)) || !unique(v.columns.map((c) => c.key)) : !output.has(v.x) || output.get(v.y) !== "number")) issue(`View ${v.id} must use columns returned by its read (chart y must be numeric)`);
+		const result = results.get(v.read);
+		const output = result?.output;
+		const has = (k: string | undefined) => k !== undefined && Boolean(output?.has(k));
+		const fail = (why: string) => issue(`View ${v.id} ${why}`);
+		if (!output) { fail("names an unknown read"); continue; }
+		const keyed = (list: { key: string }[]) => list.every((c) => has(c.key)) && unique(list.map((c) => c.key));
+		switch (v.type) {
+			case "table":
+				if (!keyed(v.columns)) fail("must use distinct columns returned by its read");
+				break;
+			case "chart": {
+				const series = v.series ?? (v.y !== undefined ? [{ key: v.y, label: v.label ?? "" }] : []);
+				if ((v.series !== undefined) === (v.y !== undefined) || (v.y !== undefined && v.label === undefined)) fail("takes either y with label, or series");
+				else if (!has(v.x) || !series.length || !keyed(series) || series.some((s) => output.get(s.key) !== "number")) fail("must chart numeric columns returned by its read against x");
+				break;
+			}
+			case "stat":
+				if (!keyed(v.items)) fail("must show distinct columns returned by its read");
+				break;
+			case "list":
+				if (![v.primary, v.secondary, v.badge].every((k) => k === undefined || has(k)) || !keyed(v.details ?? [])) fail("must use columns returned by its read");
+				break;
+			case "datatable":
+				if (result.type !== "rows") fail("needs a rows read");
+				else if (!keyed(v.columns)) fail("must use distinct columns returned by its read");
+				else if ((v.search ?? []).some((k) => !has(k) || !["text", "date"].includes(output.get(k)!))) fail("can only search text or date columns of its read");
+				else if (v.rowActions?.length && !has("id")) fail("needs the id column in its read for row actions");
+				break;
+		}
 	}
 }
 
@@ -128,27 +179,41 @@ const expr = (key: string) => key === "id" ? "id" : key === "createdAt" ? "creat
 const alias = (key: string) => `"${key}"`;
 const sqlValue = (v: Scalar): SqlValue => typeof v === "boolean" ? Number(v) : v;
 
-function query(db: SqlDatabase, scope: DataScope, q: DataRead, limit: number, offset: number) {
+/** How a datatable narrows and orders a rows read; keys were checked against the view. */
+export type TableQuery = { sort?: string; dir?: "asc" | "desc"; q?: string; search?: string[] };
+
+function filtersOf(scope: DataScope, q: DataRead, table?: TableQuery) {
 	const filters = Object.entries(q.where ?? {});
-	const where = `${scoped}${filters.map(([k]) => ` AND ${k === "createdAt" ? "substr(created_at, 1, 10)" : expr(k)} IS ?`).join("")}`;
-	const args = [...scopeArgs(scope), q.collection, ...filters.map(([, v]) => sqlValue(v)), limit + 1, offset];
+	const terms = table?.q && table.search?.length ? table.search : [];
+	// instr, not LIKE: the search text never acts as a pattern.
+	const search = terms.length ? ` AND (${terms.map((k) => `instr(lower(coalesce(${expr(k)}, '')), lower(?)) > 0`).join(" OR ")})` : "";
+	const where = `${scoped}${filters.map(([k]) => ` AND ${k === "createdAt" ? "substr(created_at, 1, 10)" : expr(k)} IS ?`).join("")}${search}`;
+	return { where, args: [...scopeArgs(scope), q.collection, ...filters.map(([, v]) => sqlValue(v)), ...terms.map(() => table!.q!)] };
+}
+
+function query(db: SqlDatabase, scope: DataScope, q: DataRead, limit: number, offset: number, table?: TableQuery) {
+	const { where, args: base } = filtersOf(scope, q, table);
+	const args = [...base, limit + 1, offset];
 	if (q.type === "rows") {
 		const columns = q.columns.map((k) => `${expr(k)} AS ${alias(k)}`).join(", ");
-		return db.prepare(`SELECT ${columns} FROM applet_records WHERE ${where} ORDER BY id ${q.order === "oldest" ? "ASC" : "DESC"} LIMIT ? OFFSET ?`).all(...args);
+		const dir = q.order === "oldest" ? "ASC" : "DESC";
+		const order = table?.sort ? `${expr(table.sort)} IS NULL, ${expr(table.sort)} ${table.dir === "desc" ? "DESC" : "ASC"}, id ${dir}` : `id ${dir}`;
+		return db.prepare(`SELECT ${columns} FROM applet_records WHERE ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...args);
 	}
-	const group = q.bucket ? `substr(${expr(q.groupBy)}, 1, ${q.bucket === "month" ? 7 : 10})` : expr(q.groupBy);
 	const metrics = q.metrics.map((m) => {
 		const col = m.column ? expr(m.column) : "*";
 		const sql = m.op === "gapDays" ? `ROUND((julianday(MAX(${col})) - julianday(MIN(${col}))) / NULLIF(COUNT(${col}) - 1, 0), 1)` : `${m.op.toUpperCase()}(${m.op === "sum" ? `CAST(${col} AS REAL)` : col})`;
 		return `${sql} AS ${alias(m.id)}`;
 	});
+	if (q.groupBy === undefined) return db.prepare(`SELECT ${metrics.join(", ")} FROM applet_records WHERE ${where} LIMIT ? OFFSET ?`).all(...args);
+	const group = q.bucket ? `substr(${expr(q.groupBy)}, 1, ${q.bucket === "month" ? 7 : 10})` : expr(q.groupBy);
 	return db.prepare(`SELECT ${group} AS ${alias(q.groupBy)}, ${metrics.join(", ")} FROM applet_records WHERE ${where} AND ${group} IS NOT NULL GROUP BY ${group} ORDER BY ${q.sort === "value" ? "2 DESC, " : ""}1 ASC LIMIT ? OFFSET ?`).all(...args);
 }
 
-function page(db: SqlDatabase, scope: DataScope, data: DataSpec, q: DataRead, limit: number, offset: number) {
-	const rows = query(db, scope, q, limit, offset);
+function page(db: SqlDatabase, scope: DataScope, data: DataSpec, q: DataRead, limit: number, offset: number, table?: TableQuery) {
+	const rows = query(db, scope, q, limit, offset, table);
 	const columns = data.collections.find((c) => c.id === q.collection)!.columns;
-	const booleanKeys = q.type === "rows" ? q.columns.filter((k) => columns[k] === "boolean") : columns[q.groupBy] === "boolean" ? [q.groupBy] : [];
+	const booleanKeys = q.type === "rows" ? q.columns.filter((k) => columns[k] === "boolean") : q.groupBy !== undefined && columns[q.groupBy] === "boolean" ? [q.groupBy] : [];
 	let bytes = 0;
 	const shown = [];
 	for (const row of rows.slice(0, limit)) {
@@ -160,16 +225,32 @@ function page(db: SqlDatabase, scope: DataScope, data: DataSpec, q: DataRead, li
 	return { rows: shown, nextOffset: shown.length < rows.length ? offset + shown.length : null };
 }
 
+/** For applet_data_read: only reads marked agent:true; the others stay in the browser. */
 export function readAppletData(scope: DataScope, data: DataSpec, readId: string, limit: number, offset: number) {
-	const q = data.reads.find((q) => q.id === readId);
-	if (!q) throw new HttpError(404, "Unknown applet read");
+	const q = data.reads.find((q) => q.id === readId && q.agent);
+	if (!q) throw new HttpError(404, data.reads.some((r) => r.id === readId) ? `The read ${readId} is not open to agents; mark it agent: true` : "Unknown applet read");
 	return withDb((db) => page(db, scope, data, q, limit, offset));
 }
 
-export function readAppletViews(scope: DataScope, data: DataSpec, viewId?: string, offset = 0) {
+const viewLimit = (v: DataView) => v.type === "chart" ? 60 : v.type === "stat" ? 1 : v.type === "datatable" ? (v.pageSize ?? 20) : 20;
+
+/** One page of each view (or of `viewId`); a datatable also gets its total and honours sort and search. */
+export function readAppletViews(scope: DataScope, data: DataSpec, viewId?: string, offset = 0, table: Omit<TableQuery, "search"> = {}) {
 	const views = viewId ? data.views.filter((v) => v.id === viewId) : data.views;
 	if (viewId && !views.length) throw new HttpError(404, "Unknown applet view");
-	return withDb((db) => Object.fromEntries(views.map((v) => [v.id, page(db, scope, data, data.reads.find((r) => r.id === v.read)!, v.type === "chart" ? 30 : 20, offset)])));
+	return withDb((db) => Object.fromEntries(views.map((v) => {
+		const q = data.reads.find((r) => r.id === v.read)!;
+		if (v.type !== "datatable") return [v.id, page(db, scope, data, q, viewLimit(v), offset)];
+		const opts: TableQuery = {
+			sort: table.sort && v.sortable !== false && v.columns.some((c) => c.key === table.sort) ? table.sort : undefined,
+			dir: table.dir,
+			q: table.q?.trim().slice(0, 200) || undefined,
+			search: v.search,
+		};
+		const { where, args } = filtersOf(scope, q, opts);
+		const total = Number(db.prepare(`SELECT COUNT(*) AS n FROM applet_records WHERE ${where}`).get(...args)!.n);
+		return [v.id, { ...page(db, scope, data, q, viewLimit(v), offset, opts), total }];
+	})));
 }
 
 export function writeAppletData(scope: DataScope, data: DataSpec, op: DataWrite, values: Record<string, unknown>) {
