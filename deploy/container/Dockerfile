@@ -26,7 +26,7 @@ RUN set -eux; \
     python3 -m venv /opt/python; /opt/python/bin/pip install --no-cache-dir uv==0.10.10; \
     if [ "$PACK_OFFICE" = 1 ]; then /opt/python/bin/pip install --no-cache-dir -r /tmp/requirements/requirements-office.txt; fi; \
     if [ "$PACK_SCIPY" = 1 ]; then /opt/python/bin/pip install --no-cache-dir scipy==1.15.3; fi; \
-    if [ "$INSTALL_PI" = 1 ]; then npm install -g @earendil-works/pi-coding-agent@1.7.0; fi; \
+    if [ "$INSTALL_PI" = 1 ]; then npm install -g @earendil-works/pi-coding-agent@1.10.0; fi; \
     if [ "$INSTALL_CLAUDE" = 1 ]; then npm install -g @anthropic-ai/claude-code@2.1.332; fi; \
     if [ "$PACK_TYPESCRIPT" = 1 ]; then npm install -g typescript@5.9.3 tsx@4.20.6; fi; \
     if [ "$PACK_CHROMIUM" = 1 ]; then npm install -g playwright-core@1.64.1; fi; \

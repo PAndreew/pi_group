@@ -23,7 +23,7 @@ In a group chat, people talk to each other and bring the agent in with `@pi`. It
 Needs Node.js 24.24+ (or 22.24+ / 26.15+; earlier releases have known vulnerabilities), npm and Git on Linux or macOS, and a model-provider login or API key.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PAndreew/pi_group/beezy-v0.1.0/deploy/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/PAndreew/pi_group/main/deploy/install.sh | bash
 cd ~/.local/share/beezy
 .runtime/node_modules/.bin/pi   # /login, then /quit
 npm start

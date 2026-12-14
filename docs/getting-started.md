@@ -19,10 +19,10 @@ Run Beezy on your computer or Raspberry Pi, then use it from a browser or phone.
 
 You need **Node.js 24.24+** (or 22.24+ / 26.15+; earlier releases have known security vulnerabilities), npm and Git on Linux or macOS. A model-provider login or API key is needed to use the agent; provider charges are separate.
 
-One command installs **Beezy `beezy-v0.1.0` + pi `0.85.1`**, using Beezy’s dependency lockfiles:
+One command installs **Beezy `beezy-v0.1.0` + Pi `1.10.0`**, using Beezy’s dependency lockfiles:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/PAndreew/pi_group/beezy-v0.1.0/deploy/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/PAndreew/pi_group/main/deploy/install.sh | bash
 ```
 
 Prefer to inspect scripts first? [Read the installer](../deploy/install.sh), download it, then run it with Bash. It needs no sudo, keeps pi private to this installation, and refuses to overwrite an existing install.
@@ -43,7 +43,7 @@ The installer binds to localhost. To connect from your phone on the same network
 <summary>Install manually / run from source</summary>
 
 ```bash
-npm install -g @earendil-works/pi-coding-agent@1.5.2
+npm install -g @earendil-works/pi-coding-agent@1.10.0
 pi  # /login, then /quit
 
 git clone --branch beezy-v0.1.0 https://github.com/PAndreew/pi_group.git
@@ -79,6 +79,8 @@ Alice and Sam discuss a weekend planner, then ask Beezy to help.
 ## Choose your defaults
 
 Open your user menu → **Session defaults**, choose a model and thinking level, then **Save as my defaults**. The controls below the message box let you change a session’s settings too.
+
+**GPT-6.3 Astra** is available in Pi with an OpenAI API key (`openai`) or ChatGPT/Codex sign-in (`openai-codex`), subject to account access. Installing Pi does not change your selected model.
 
 ![Configuring the provider, model and thinking level](screenshots/session-defaults.png)
 
