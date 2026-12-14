@@ -35,7 +35,7 @@ export function UsersDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+      <DialogContent className="max-h-[90dvh] grid-cols-1 overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{tr("ui.users-57f2b1")}</DialogTitle>
           <DialogDescription>{tr("ui.everyone-here-can-browse-files-and--4e8eda")}</DialogDescription>
@@ -43,9 +43,9 @@ export function UsersDialog({ open, onOpenChange }: { open: boolean; onOpenChang
         <div className="space-y-1">
           {users.map((u) => (
             <div key={u.id} className="flex items-center gap-2 rounded-md border px-2 py-1.5">
-              <span className="min-w-0 flex-1 truncate text-sm">{u.username}</span>
+              <span className="min-w-0 flex-1 truncate text-sm" title={u.username}>{u.username}</span>
               <Select value={u.role} onValueChange={(r) => act(() => api.updateUser(u.id, { role: r as Role }), "Role updated")}>
-                <SelectTrigger size="sm" className="w-28">
+                <SelectTrigger size="sm" className="w-24 shrink-0 sm:w-28">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -77,7 +77,7 @@ export function UsersDialog({ open, onOpenChange }: { open: boolean; onOpenChang
           ))}
         </div>
         <form
-          className="grid gap-2 rounded-md border p-3"
+          className="grid grid-cols-1 gap-2 rounded-md border p-3"
           onSubmit={(e) => {
             e.preventDefault()
             void act(async () => {
@@ -87,7 +87,7 @@ export function UsersDialog({ open, onOpenChange }: { open: boolean; onOpenChang
             }, "User created")
           }}
         >
-          <div className="flex items-center justify-between text-sm font-medium">
+          <div className="flex flex-wrap items-center justify-between gap-1 text-sm font-medium">
             {tr("ui.add-user-f347a8")} <Badge variant="outline">{tr("ui.min-8-char-password-dc53a0")}</Badge>
           </div>
           <Input placeholder={tr("ui.username-249ba3")} autoCapitalize="none" value={username} onChange={(e) => setUsername(e.target.value)} required />
