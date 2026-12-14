@@ -70,7 +70,7 @@ export function MessageBody({ text, folder, tinted }: { text: string; folder?: s
         screenshots.set(name, path)
         return []
       }
-      return [{ src: api.rawUrl(path), name, download: api.downloadUrl(path), video: isVideo(path) }]
+      return [{ src: api.rawUrl(path), thumb: isVideo(path) ? undefined : api.rawUrl(path, "s"), name, download: api.downloadUrl(path), video: isVideo(path) }]
     })
     return (
       <>

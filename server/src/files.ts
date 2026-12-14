@@ -8,6 +8,7 @@ import { requireAuth } from "./auth.js";
 import { fileDiff } from "./git-status.js";
 import { config } from "./config.js";
 import { platform } from "./ports/index.js";
+import { fileThumbKey, thumbnail, thumbnailable, thumbSize } from "./images.js";
 
 import { HttpError, resolveSafe, toRel } from "./paths.js";
 
@@ -95,6 +96,14 @@ export function fileRoutes(): Router {
 		const stat = await fs.stat(file);
 		if (!stat.isFile()) throw new HttpError(400, "Not a file");
 		const mime = mimeFor(file);
+		// ?size=s|m: a cached thumbnail of a raster image (images.ts), e.g. a phone photo shown in the chat.
+		const size = thumbSize(req.query.size);
+		const thumb = size && thumbnailable(mime) ? await thumbnail(fileThumbKey(file, stat), size, () => fs.readFile(file)).catch(() => undefined) : undefined;
+		if (thumb) {
+			res.setHeader("X-Content-Type-Options", "nosniff");
+			res.setHeader("Cache-Control", "private, no-cache");
+			return void res.sendFile(thumb.file, { headers: { "Content-Type": thumb.mimeType } });
+		}
 		res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'");
 		res.setHeader("X-Content-Type-Options", "nosniff");
 		res.setHeader("Cache-Control", "private, no-cache");

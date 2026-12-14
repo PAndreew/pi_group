@@ -88,3 +88,17 @@ cd server && npm run user:dev -- ledger-import
 
 Back up `ledger.sqlite*` and `blobs/` **together with** `db.json`: the ledger references blobs by
 content hash, and session metadata lives in `db.json`.
+
+## Images
+
+Images in session messages (pasted images, screenshots, `read` on a PNG) are never sent to
+browsers inline. The server stores each one once in `DATA_DIR/blobs/` (whatever the ledger mode)
+and sends a reference; the browser loads `/api/sessions/:key/images/:sha` lazily and caches it for
+good. With `?size=s` (640×400) or `?size=m` (1280×800) it gets a thumbnail, which also works on
+`/api/fs/raw` for raster files (PNG, JPEG, WebP, BMP; not SVG or GIF). Thumbnails are made by Photon
+(WebAssembly) in a worker thread that stops after a minute idle, and cached in `DATA_DIR/thumbs/`;
+that folder can be deleted at any time and need not be backed up.
+
+Images attached to a prompt are downscaled in the browser to 2000 px on the long edge before they
+are sent to the model; the uploaded file stays as it is. Agent screenshots of the shared browser
+are taken at CSS pixel size (1280×800 for the default viewport), not at its 2× device pixel ratio.

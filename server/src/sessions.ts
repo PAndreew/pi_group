@@ -41,6 +41,7 @@ import { conversationMessages, syncSession, syncSessionEdit, syncSessionMeta } f
 import { appendCheckpoint, mountSnapshots, snapshot, snapshotWorthy } from "./snapshots.js";
 import { answerTaskProposal, localUserId, mountTasks, registerTaskDeps } from "./tasks.js";
 import { currentTenant, inTenant, tenantId } from "./tenant-context.js";
+import { sendBlobImage, slimImages } from "./images.js";
 
 export type EffectiveAccess = "admin" | "owner" | Access;
 
@@ -244,7 +245,8 @@ class Hub {
 	}
 
 	broadcast(key: string, event: SessionEvent | { type: string; [k: string]: unknown }) {
-		platform().realtime.publish(key, event);
+		// Viewers get images as references to /sessions/:key/images/:sha, not inline base64.
+		platform().realtime.publish(key, slimImages(key, event));
 	}
 
 	/** Relay a live session's events; the subscription itself delivers the current state first. */
@@ -920,12 +922,12 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 		// ?passive=1: the extension's chat bar, which must not keep the session from being deleted.
 		hub.add(key, res, { passive: req.query.passive === "1" });
 		const live = adapter.live(meta.id);
-		if (live && hub.isAttached(key, live)) send(res, { type: "state", state: hub.state(key, live.state) });
+		if (live && hub.isAttached(key, live)) send(res, slimImages(key, { type: "state", state: hub.state(key, live.state) }));
 		else if (live) hub.attach(key, live);
 		else {
 			const stored = await adapter.readSession(meta.id, meta.cwd).catch(() => undefined);
 			if (stored && config.ledgerMode !== "off") { try { syncSession(meta, stored.messages, { model: stored.model }); } catch { /* shadow only */ } }
-			const ledgerMessages = conversationMessages(meta);
+			const ledgerMessages = conversationMessages(meta, { inlineBlobs: false });
 			const state: SessionState = {
 				messages: ledgerMessages ?? stored?.messages ?? [],
 				partial: null,
@@ -940,8 +942,17 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 				thinkingLevel: stored?.thinkingLevel,
 				permission: stored?.permission,
 			};
-			send(res, { type: "state", state: hub.state(key, state) });
+			send(res, slimImages(key, { type: "state", state: hub.state(key, state) }));
 		}
+	});
+
+	/**
+	 * An image of a session's messages by content hash (see images.ts), or its thumbnail with ?size=s|m.
+	 * Hashes come from the session's own events; one cannot be guessed without having the image.
+	 */
+	router.get("/sessions/:key/images/:sha", async (req, res) => {
+		load(req);
+		await sendBlobImage(req, res, String(req.params.sha));
 	});
 
 	/** The session folder's git state (null outside a repository), shown under the session title. */

@@ -649,6 +649,9 @@ export interface Task {
 /** One workspace checkpoint (server/src/snapshots.ts). */
 export interface Checkpoint { seq: number; commit: string; phase: "before" | "after"; turnOf?: string; createdAt: string }
 
+/** Server-made image previews: s fits 640×400 (chat thumbnails), m fits 1280×800. */
+export type ImageSize = "s" | "m"
+
 const q = (params: Record<string, string>) => new URLSearchParams(params).toString()
 const enc = encodeURIComponent
 
@@ -709,7 +712,10 @@ export const api = {
     return request<{ files: { name: string; path: string; size: number; mime: string }[] }>("POST", `/api/fs/upload?${q({ path: dir })}`, form)
   },
   fileDiff: (path: string) => request<FileDiff | null>("GET", `/api/fs/diff?${q({ path })}`),
-  rawUrl: (path: string) => tenantUrl(`/api/fs/raw?${q({ path })}`),
+  /** A file as it is, or with `size` a small preview of a raster image (s: chat thumbnails, m: panels). */
+  rawUrl: (path: string, size?: ImageSize) => tenantUrl(`/api/fs/raw?${q(size ? { path, size } : { path })}`),
+  /** An image of a session message stored by the server (an image block with `url`), optionally as a preview. */
+  imageUrl: (url: string, size?: ImageSize) => tenantUrl(size ? `${url}?size=${size}` : url),
   downloadUrl: (path: string) => tenantUrl(`/api/fs/download?${q({ path })}`),
 
   remoteMachines: () => request<{ machines: RemoteMachine[]; keys: { path: string; type: string; comment?: string }[]; suggestions: string[]; canEdit: boolean }>("GET", "/api/remote-machines"),

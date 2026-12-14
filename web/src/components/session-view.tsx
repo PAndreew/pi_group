@@ -33,6 +33,8 @@ import { ForwardDialog } from "@/components/forward-dialog"
 import { ImageGallery } from "@/components/image-gallery"
 import { EditPreview, MessageActions } from "@/components/message-actions"
 import { imageRefs, uploadDir } from "@/lib/attachments"
+import { contentImages } from "@/lib/image-blocks"
+import { promptImage, type PromptImage } from "@/lib/prompt-images"
 import { BrowserPanel, type BrowserAskProps } from "@/components/browser-panel"
 import { type ElementRef, refImageFile, refLabel, refsPrompt, splitBrowserRefs } from "@/lib/element-refs"
 import { MessageBody } from "@/components/message-body"
@@ -61,21 +63,10 @@ import { useLocale } from "@/lib/i18n"
 import { splitProjectMemory } from "@/lib/project-memory"
 import { cn, relativePath } from "@/lib/utils"
 
-const MAX_INLINE_IMAGE = 5 * 1024 * 1024
-
-function readBase64(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "")
-    reader.onerror = () => reject(reader.error)
-    reader.readAsDataURL(file)
-  })
-}
-
 function UserBubble({ message, text, memory, onRemoveMemory, folder, own }: { message: AgentMessage; text: string; memory?: string; onRemoveMemory?: () => void; folder?: string; own?: boolean }) {
   const { t: tr } = useLocale()
   // Uploads show from their files (MessageBody); inline copies only when the prompt names no stored image.
-  const images = Array.isArray(message.content) && imageRefs(text, folder).length === 0 ? message.content.filter((c: any) => c?.type === "image").map((img: any) => ({ src: `data:${img.mimeType};base64,${img.data}` })) : []
+  const images = imageRefs(text, folder).length === 0 ? contentImages(message.content) : []
   return (
     <div className="flex items-start gap-2">
       <AuthorAvatar id={message.author?.id ?? "unknown"} name={message.author?.username ?? "?"} />
@@ -512,8 +503,9 @@ export function SessionView({ sessionKey, initialBrowserShown = false, header, o
       prompt = `${message || "See the attached files."}\n\nAttached files (relative to the working directory):\n${rel.map((p) => `- ${p}`).join("\n")}`
       const model = models.find((m) => m.provider === state?.model?.provider && m.id === state?.model?.id)
       if (!model || model.input?.includes("image")) {
-        const imgs = attached.filter((f) => f.type.startsWith("image/") && f.size <= MAX_INLINE_IMAGE)
-        if (imgs.length) images = await Promise.all(imgs.map(async (f) => ({ data: await readBase64(f), mimeType: f.type })))
+        // Downscaled copies for the model; the uploaded files stay as they are.
+        const inline = (await Promise.all(attached.map((f) => promptImage(f).catch(() => undefined)))).filter((i): i is PromptImage => Boolean(i))
+        if (inline.length) images = inline.slice(0, 10)
       }
     }
     await api.prompt(sessionKey, { text: prompt, images, mode: running ? mode : undefined, fromBrowser: options.fromBrowser })

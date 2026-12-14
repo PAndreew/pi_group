@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils"
 
 export interface GalleryImage {
   src: string
+  /** A smaller preview shown in the message; `src` opens full screen. */
+  thumb?: string
   /** Shown as the caption and used for the download name. */
   name?: string
   download?: string
@@ -46,7 +48,7 @@ export function ImageGallery({ images: media, className }: { images: GalleryImag
             <VideoThumb key={item.src} src={item.src} name={item.name} />
           ) : (
             <button key={item.src} type="button" onClick={() => setOpen(images.indexOf(item))} className="overflow-hidden rounded focus-visible:outline-2" aria-label={`Show ${item.name ?? "image"} full screen`}>
-              <img src={item.src} alt={item.name ?? ""} loading="lazy" className="max-h-40 max-w-[16rem] object-cover" />
+              <img src={item.thumb ?? item.src} alt={item.name ?? ""} loading="lazy" decoding="async" className="max-h-40 max-w-[16rem] object-cover" />
             </button>
           ),
         )}

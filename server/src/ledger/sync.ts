@@ -171,11 +171,12 @@ export function syncChatEdit(chatId: string, messageId: number, edited: AgentMes
 }
 
 /** Projected messages of a session in primary mode, else undefined (P3: conversationMessages). */
-export function conversationMessages(meta: SessionMeta): AgentMessage[] | undefined {
+export function conversationMessages(meta: SessionMeta, opts: { inlineBlobs?: boolean } = {}): AgentMessage[] | undefined {
 	if (config.ledgerMode !== "primary") return undefined;
 	const conv = conversationByNativeKey(meta.key);
 	if (!conv) return undefined;
-	return projectMessages(conv.id, { inlineBlobs: true }).map((m) => m.message);
+	// Viewers can take blob references (images.ts serves them); the harness and the model need the bytes.
+	return projectMessages(conv.id, { inlineBlobs: opts.inlineBlobs ?? true }).map((m) => m.message);
 }
 
 /** Ledger messages for a session, falling back to the harness read (P3 helper). */

@@ -7,6 +7,7 @@ import { STEP_ICON, STEP_LABEL, StepSquare } from "@/components/step-strip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { imageBlockSrc, isImageBlock } from "@/lib/image-blocks"
 import { messageText, type Step } from "@/lib/steps"
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
@@ -19,12 +20,14 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 function ResultImages({ step }: { step: Step }) {
-  const images = (Array.isArray(step.result?.content) ? step.result!.content : []).filter((c: any) => c?.type === "image")
+  const images = (Array.isArray(step.result?.content) ? step.result!.content : []).filter(isImageBlock)
   if (images.length === 0) return null
   return (
     <div className="flex flex-wrap gap-2">
-      {images.map((img: any, i: number) => (
-        <img key={i} src={`data:${img.mimeType};base64,${img.data}`} alt="" className="max-h-80 rounded border" />
+      {images.map((img, i) => (
+        <a key={i} href={imageBlockSrc(img)} target="_blank" rel="noreferrer noopener">
+          <img src={imageBlockSrc(img, "m")} alt="" loading="lazy" decoding="async" className="max-h-80 rounded border" />
+        </a>
       ))}
     </div>
   )

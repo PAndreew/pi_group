@@ -11,7 +11,7 @@ export function UploadedPreviews({ paths, onRemove }: { paths: string[]; onRemov
     {paths.map((path) => {
       const name = path.split("/").pop() ?? path
       const media = fileMediaKind(path)
-      return <AttachmentTile key={path} name={name} url={media ? api.rawUrl(path) : undefined} video={media === "video"} onRemove={() => onRemove(path)} />
+      return <AttachmentTile key={path} name={name} url={media ? api.rawUrl(path, media === "image" ? "s" : undefined) : undefined} video={media === "video"} onRemove={() => onRemove(path)} />
     })}
   </div>
 }

@@ -865,8 +865,8 @@ export function browserRoutes(): Router {
 				}
 				case "screenshot": {
 					const image = body.selector
-						? await page.locator(body.selector).first().screenshot({ type: "jpeg", quality: 70, timeout: 5000 })
-						: await page.screenshot({ type: "jpeg", quality: 70, fullPage: body.fullPage });
+						? await page.locator(body.selector).first().screenshot({ type: "jpeg", quality: 70, scale: "css", timeout: 5000 })
+						: await page.screenshot({ type: "jpeg", quality: 70, scale: "css", fullPage: body.fullPage });
 					return void (await done({ image: image.toString("base64") }));
 				}
 				case "click":

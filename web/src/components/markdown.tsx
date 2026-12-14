@@ -156,14 +156,14 @@ export const Markdown = memo(function Markdown({ text, className, base, mode = "
             const images = (parts as Element[]).map((img) => {
               const src = String(img.properties.src ?? "")
               const file = files ? fileLinkPath(src, base, root) : undefined
-              return { src: file ? api.rawUrl(file) : src, name: String(img.properties.alt || "") || (file ?? src).split("/").pop(), download: file ? api.downloadUrl(file) : undefined }
+              return { src: file ? api.rawUrl(file) : src, thumb: file ? api.rawUrl(file, "s") : undefined, name: String(img.properties.alt || "") || (file ?? src).split("/").pop(), download: file ? api.downloadUrl(file) : undefined }
             }).filter((img) => img.src)
             return <ImageGallery images={images} className="my-2" />
           },
           img: ({ node: _node, src, alt, ...props }) => {
             if (mode !== "agent") return <span>{alt}</span>
             const file = files && typeof src === "string" ? fileLinkPath(src, base, root) : undefined
-            return <img {...props} src={file ? api.rawUrl(file) : src} alt={alt ?? ""} loading="lazy" className="inline-block max-h-60 rounded align-middle" />
+            return <img {...props} src={file ? api.rawUrl(file, "m") : src} alt={alt ?? ""} loading="lazy" className="inline-block max-h-60 rounded align-middle" />
           },
           a: ({ node: _node, href, children, ...props }) => {
             const file = files ? fileLinkPath(href, base, root) : undefined
