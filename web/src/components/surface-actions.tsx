@@ -1,4 +1,4 @@
-import { ArrowUpRight, Clock, Cpu, FolderOpen, Gauge, Hammer, LayoutGrid, Library, MessageSquarePlus, Server, SquareTerminal, Users, Vault } from "lucide-react"
+import { ArrowUpRight, Clock, Cpu, FolderOpen, Gauge, Hammer, LayoutGrid, Library, MessageSquarePlus, Server, Shield, SquareTerminal, Users } from "lucide-react"
 import { useContext } from "react"
 import { Button } from "@/components/ui/button"
 import { useAuth } from "@/hooks/use-auth"
@@ -13,7 +13,7 @@ const icons: Record<SurfaceId, typeof Clock> = {
   "new-session": MessageSquarePlus,
   files: FolderOpen,
   "remote-machines": Server,
-  vault: Vault,
+  vault: Shield,
   "model-settings": Cpu,
   tools: Hammer,
   "resource-monitor": Gauge,

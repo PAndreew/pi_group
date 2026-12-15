@@ -1,4 +1,4 @@
-import { ArrowLeft, Bell, BellOff, Check, ChevronRight, KeyRound, Languages, LogOut, Moon, Monitor, Sun, UserRound } from "lucide-react"
+import { ArrowLeft, Bell, BellOff, Check, ChevronRight, ImageUp, KeyRound, Languages, LogOut, Moon, Monitor, Sun, UserRound } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { AuthorAvatar } from "@/components/author-avatar"
@@ -28,6 +28,7 @@ export function ProfilePictureSection() {
   const { t: tr } = useLocale()
   const { user } = useAuth()
   const [busy, setBusy] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
   const save = async (file: File | null) => {
     setBusy(true)
     try {
@@ -59,7 +60,8 @@ export function ProfilePictureSection() {
     <div className="grid gap-3">
       <p className="text-sm text-muted-foreground">{tr("ui.choose-a-photo-for-your-avatar-imag-fae738")}</p>
       {user && <AuthorAvatar id={user.id} name={user.username} />}
-      <input aria-label={tr("ui.upload-profile-picture-b41bbd")} type="file" accept="image/png,image/jpeg,image/webp" disabled={busy} className="min-w-0 max-w-full text-sm" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void save(file) }} />
+      <input ref={picker} aria-label={tr("ui.upload-profile-picture-b41bbd")} type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void save(file) }} />
+      <Button size="lg" disabled={busy} onClick={() => picker.current?.click()}><ImageUp />{tr("ui.upload-profile-picture-b41bbd")}</Button>
       <Button variant="outline" disabled={busy} onClick={() => void save(null)}>{tr("ui.remove-picture-2ebb22")}</Button>
     </div>
   )

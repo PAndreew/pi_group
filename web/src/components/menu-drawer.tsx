@@ -1,4 +1,4 @@
-import { Clock, Cpu, FileText, FolderOpen, Gauge, Hammer, LayoutGrid, Library, Plus, Server, SquareTerminal, Users, Vault } from "lucide-react"
+import { Clock, Cpu, FileText, FolderOpen, Gauge, Hammer, LayoutGrid, Library, Plus, Server, Shield, SquareTerminal, Users } from "lucide-react"
 import { AuthorAvatar } from "@/components/author-avatar"
 import { TenantPicker } from "@/components/tenant-picker"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
@@ -19,7 +19,7 @@ const ICONS: Record<SurfaceId, React.ComponentType<{ className?: string }>> = {
   tools: Hammer,
   "resource-monitor": Gauge,
   "remote-machines": Server,
-  vault: Vault,
+  vault: Shield,
   "model-settings": Cpu,
   terminal: SquareTerminal,
   users: Users,
