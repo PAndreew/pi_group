@@ -1052,20 +1052,21 @@ export function sessionRoutes(adapters: HarnessAdapter[]): Router {
 	router.post("/sessions/:key/model", async (req, res) => {
 		const { meta, adapter } = writable(req);
 		const body = z.object({ provider: z.string(), id: z.string() }).parse(req.body);
-		if (meta.agentId) {
-			const agent = agentById(meta.agentId);
-			if (agent) resolveAgentModel(agent, body, await adapter.listModels().catch(() => []));
-		}
+		const agent = meta.agentId ? agentById(meta.agentId) : undefined;
 		const user = req.user!;
 		await serializeSessionChange(meta, async () => {
 			if (meta.harness !== "pi") {
+				if (agent) resolveAgentModel(agent, body, await adapter.listModels(undefined, user.id).catch(() => []));
 				await (await ensureLive(meta, adapter)).setModel(body.provider, body.id);
 				return;
 			}
 			if (adapter.live(meta.id)?.state.running) throw new HttpError(409, "Wait for the active Pi run to finish");
 			const profile = body.provider === "lithosai" ? await lithosVaultProfile(user.id) : await piProfile(user.id);
 			if (body.provider === "lithosai" && !profile) throw new HttpError(400, "Add LITHOS_Key to your Personal vault to use LithosAI");
-			if (!availablePreferredModel(await adapter.listModels(profile), body)) throw new HttpError(400, "This model is not available to your account");
+			// Validate against the same personal profile that will run the selected model.
+			const available = await adapter.listModels(profile);
+			if (agent) resolveAgentModel(agent, body, available);
+			else if (!availablePreferredModel(available, body)) throw new HttpError(400, "This model is not available to your account");
 			const live = await adapter.open(meta.id, meta.cwd, profile ?? null);
 			hub.attach(meta.key, live);
 			await live.setModel(body.provider, body.id);
