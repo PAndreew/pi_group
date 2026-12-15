@@ -1,6 +1,6 @@
 import { HarnessLoginDialog } from "@/components/harness-login-dialog"
-import { ArrowLeft, Check, ChevronDown, X, Bell, BellOff, Languages, KeyRound, LogOut, Monitor, Moon, PanelLeft, Search, SquarePen, Sun, Users } from "lucide-react"
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
+import { ArrowLeft, Check, KeyRound, X, Monitor, Moon, PanelLeft, Search, SquarePen, Sun } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Toaster, toast } from "sonner"
 import { AppletView } from "@/components/applet-view"
 import { ChatList } from "@/components/chat-list"
@@ -19,18 +19,19 @@ import { MenuDrawer } from "@/components/menu-drawer"
 import { BeezyLogo } from "@/components/beezy-logo"
 import { Splash } from "@/components/splash"
 import { useMediaQuery } from "@/hooks/use-media-query"
-import { languages, LocaleProvider, useLocale } from "@/lib/i18n"
+import { LocaleProvider, useLocale } from "@/lib/i18n"
 import { ChatSearchProvider } from "@/lib/chat-search"
 import { NavSlotContext } from "@/lib/nav-slot"
 import { SessionView } from "@/components/session-view"
 import { Button } from "@/components/ui/button"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { ProfileDrawer, type ProfileSection } from "@/components/profile-drawer"
 import { ProfilePictureDialog } from "@/components/profile-picture-dialog"
 import { PasswordDialog, UsersDialog } from "@/components/users-dialog"
 import { AuthProvider, useAuth } from "@/hooks/use-auth"
 import { useAppViewport } from "@/hooks/use-app-viewport"
-import { notificationsUnavailable, useRunNotifications } from "@/hooks/use-run-notifications"
+import { useRunNotifications } from "@/hooks/use-run-notifications"
 import { api, type SessionSummary } from "@/lib/api"
 import { type Nav, NavContext } from "@/lib/nav"
 import { ProjectsProvider, useProjects } from "@/lib/projects"
@@ -153,40 +154,8 @@ function BeezyStatus({ onOpen }: { onOpen: (s: SessionSummary) => void }) {
   )
 }
 
-function ProfileLanguageMenu() {
-  const { language, setLanguage, t } = useLocale()
-  const [expanded, setExpanded] = useState(false)
-  const optionsId = useId()
-  const label = t("profile.language")
-
-  return (
-    <>
-      <DropdownMenuItem
-        aria-expanded={expanded}
-        aria-controls={expanded ? optionsId : undefined}
-        onSelect={(event) => {
-          event.preventDefault()
-          setExpanded((open) => !open)
-        }}
-      >
-        <Languages /> {label}
-        <ChevronDown aria-hidden="true" className={expanded ? "ml-auto rotate-180" : "ml-auto"} />
-      </DropdownMenuItem>
-      {expanded && (
-        <DropdownMenuRadioGroup id={optionsId} aria-label={label} value={language} onValueChange={setLanguage}>
-          {languages.map(({ code, name }) => (
-            <DropdownMenuRadioItem key={code} lang={code} value={code} className="gap-3 rounded-md pl-7">
-              <Check aria-hidden="true" className={code === language ? "" : "invisible"} /> {name}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      )}
-    </>
-  )
-}
-
 function Workspace() {
-  const { user, logout } = useAuth()
+  const { user } = useAuth()
   const { t } = useLocale()
   const [theme, setTheme] = useTheme()
   const [route, setRoute] = useRoute()
@@ -203,9 +172,8 @@ function Workspace() {
   useEffect(() => setDrawerOpen(false), [route.chat, route.session, route.file, route.app])
   const [creating, setCreating] = useState(false)
   const [usersOpen, setUsersOpen] = useState(false)
-  const [passwordOpen, setPasswordOpen] = useState(false)
-  const [profileOpen, setProfileOpen] = useState(false)
-  const [harnessLoginOpen, setHarnessLoginOpen] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsSection, setSettingsSection] = useState<ProfileSection>()
   const [searchOpen, setSearchOpen] = useState(false)
   const [surface, setSurface] = useState<OpenSurface>()
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -278,7 +246,7 @@ function Workspace() {
   const paletteCommands: PaletteCommand[] = [
     { id: "search-chats", label: t("palette.searchChats"), keywords: "find messages", icon: <Search />, run: () => setSearchOpen(true) },
     { id: "theme", label: t("palette.theme"), keywords: "dark light mode", icon: theme === "dark" ? <Moon /> : theme === "light" ? <Sun /> : <Monitor />, run: () => setTheme(theme === "light" ? "dark" : theme === "dark" ? "system" : "light") },
-    { id: "password", label: t("profile.password"), icon: <KeyRound />, run: () => setPasswordOpen(true) },
+    { id: "password", label: t("profile.password"), icon: <KeyRound />, run: () => setSettingsSection("password") },
   ]
 
   /** Create with the saved defaults, or ask for the runtime and model first. */
@@ -351,48 +319,10 @@ function Workspace() {
             if (previewPanel) openFile(lastEdit.file)
             else setPreviewOpen(true)
           }}
-          profile={(card) => (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>{card}</DropdownMenuTrigger>
-            <DropdownMenuContent align="end" side="top" className="w-60 rounded-xl [&>[role=menuitem]]:gap-3 [&>[role=menuitem]]:rounded-md">
-                <DropdownMenuLabel className="text-xs text-muted-foreground">
-                  {user?.username} · {t(user?.role === "admin" ? "profile.admin" : "profile.user")}
-                </DropdownMenuLabel>
-                <DropdownMenuItem onSelect={() => setTheme(theme === "light" ? "dark" : theme === "dark" ? "system" : "light")}>
-                  {theme === "light" ? <Sun /> : theme === "dark" ? <Moon /> : <Monitor />} {t("profile.theme", { theme: t(`profile.theme.${theme}`) })}
-                </DropdownMenuItem>
-                <ProfileLanguageMenu />
-                <DropdownMenuItem
-                  disabled={!notifications.supported}
-                  onSelect={(e) => {
-                    e.preventDefault()
-                    void notifications.toggle()
-                  }}
-                >
-                  {notifications.enabled ? <Bell /> : <BellOff />}
-                  {t(notifications.supported ? (notifications.enabled ? "profile.notificationsOn" : "profile.notificationsOff") : notificationsUnavailable())}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => { setDrawerOpen(false); setHarnessLoginOpen(true) }}><KeyRound /> Harness login</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => { setDrawerOpen(false); setProfileOpen(true) }}>
-                  <Users /> {t("profile.picture")}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => { setDrawerOpen(false); setPasswordOpen(true) }}>
-                  <KeyRound /> {t("profile.password")}
-                </DropdownMenuItem>
-                {user?.role === "admin" && (
-                  <>
-                    <DropdownMenuItem onSelect={() => { setDrawerOpen(false); setUsersOpen(true) }}>
-                      <Users /> {t("profile.users")}
-                    </DropdownMenuItem>
-                  </>
-                )}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => void logout()}>
-                  <LogOut /> {t("profile.signOut")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+          onOpenProfile={() => {
+            setDrawerOpen(false)
+            setSettingsOpen(true)
+          }}
         />
 
         <div className="flex min-h-0 flex-1">
@@ -438,9 +368,20 @@ function Workspace() {
         <UsersDialog open={usersOpen} onOpenChange={setUsersOpen} />
         <SurfaceDialogs current={surface} onClose={() => setSurface(undefined)} sessionKey={route.session} folder={folder} />
         <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} commands={paletteCommands} />
-        <HarnessLoginDialog open={harnessLoginOpen} onOpenChange={setHarnessLoginOpen} />
-        <ProfilePictureDialog open={profileOpen} onOpenChange={setProfileOpen} />
-        <PasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} />
+        <ProfileDrawer
+          open={settingsOpen}
+          onOpenChange={setSettingsOpen}
+          theme={theme}
+          onTheme={setTheme}
+          notifications={notifications}
+          onOpenSection={(section) => {
+            setSettingsOpen(false)
+            setSettingsSection(section)
+          }}
+        />
+        <HarnessLoginDialog open={settingsSection === "harness-login"} onOpenChange={(open) => setSettingsSection(open ? "harness-login" : undefined)} />
+        <ProfilePictureDialog open={settingsSection === "profile-picture"} onOpenChange={(open) => setSettingsSection(open ? "profile-picture" : undefined)} />
+        <PasswordDialog open={settingsSection === "password"} onOpenChange={(open) => setSettingsSection(open ? "password" : undefined)} />
         <ChatSearchOverlay open={searchOpen} onOpenChange={setSearchOpen} onSearch={() => inside && innerWidth < 768 && nav.home()} />
         <ExplorerDialog
           state={explorer}

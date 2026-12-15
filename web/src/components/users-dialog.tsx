@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { api, type Role, type User } from "@/lib/api"
+import { PasswordSection } from "@/components/profile-drawer"
 
 export function UsersDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t: tr } = useLocale()
@@ -112,33 +113,13 @@ export function UsersDialog({ open, onOpenChange }: { open: boolean; onOpenChang
 
 export function PasswordDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t: tr } = useLocale()
-  const [current, setCurrent] = useState("")
-  const [next, setNext] = useState("")
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{tr("ui.change-password-8c6842")}</DialogTitle>
         </DialogHeader>
-        <form
-          className="grid gap-3"
-          onSubmit={async (e) => {
-            e.preventDefault()
-            try {
-              await api.changePassword(current, next)
-              toast.success("Password changed")
-              setCurrent("")
-              setNext("")
-              onOpenChange(false)
-            } catch (error) {
-              toast.error((error as Error).message)
-            }
-          }}
-        >
-          <Input type="password" placeholder={tr("ui.current-password-959abc")} autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} required />
-          <Input type="password" placeholder={tr("ui.new-password-min-8-de2cd1")} autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} required minLength={8} />
-          <Button type="submit">{tr("ui.change-64fbd9")}</Button>
-        </form>
+        <PasswordSection onChanged={() => onOpenChange(false)} />
       </DialogContent>
     </Dialog>
   )

@@ -676,6 +676,11 @@
     "applets.copiedFrom": "Másolva innen: „{title}”",
     "applets.changeBy": "{name} módosítást javasolt. Az alábbi jóváhagyott változat addig működik, amíg Ön jóvá nem hagyja.",
     "applets.confirmDelete": "Véglegesen törli a(z) {id}. rekordot?",
-    "applets.inProject": "Kisalkalmazások · {project}"
+    "applets.inProject": "Kisalkalmazások · {project}",
+    "profile.account": "Fiók",
+    "profile.preferences": "Beállítások",
+    "profile.themeLabel": "Téma",
+    "profile.notificationsLabel": "Értesítések",
+    "profile.harnessLogin": "Harness bejelentkezés"
   }
 }

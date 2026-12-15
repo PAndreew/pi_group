@@ -15,10 +15,13 @@ export function ContextWindowIndicator({ messages, model, capacity, inline }: { 
     percent: fraction.toLocaleString(language, { style: "percent", maximumFractionDigits: 1 }),
   })
   const label = `${title}: ${summary}`
-  const triggerClass = cn("grid size-7 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring", fraction !== undefined && fraction < 0.1 && "text-destructive")
-  const ring = <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.8">
-    <circle cx="8" cy="8" r="6" opacity="0.35" strokeDasharray={fraction === undefined ? "2 2" : undefined} />
-    {fraction !== undefined && fraction > 0 && <circle cx="8" cy="8" r="6" pathLength="100" strokeDasharray={`${fraction * 100} 100`} transform="rotate(-90 8 8)" />}
+  // What is left (the filled arc) is green; what is full (the track left behind) is red.
+  const tone = fraction === undefined ? "text-muted-foreground" : fraction === 0 ? "text-destructive" : "text-emerald-600 dark:text-emerald-400"
+  const track = fraction === undefined ? "text-muted-foreground" : "text-destructive"
+  const triggerClass = cn("grid size-7 shrink-0 place-items-center rounded-full hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring", tone)
+  const ring = <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none" strokeWidth="1.8">
+    <circle cx="8" cy="8" r="6" className={track} stroke="currentColor" opacity={fraction === undefined ? 0.6 : 0.9} strokeDasharray={fraction === undefined ? "2 2" : undefined} />
+    {fraction !== undefined && fraction > 0 && <circle cx="8" cy="8" r="6" stroke="currentColor" pathLength="100" strokeDasharray={`${fraction * 100} 100`} transform="rotate(-90 8 8)" />}
   </svg>
   const info = <>
     <div className="font-medium">{title}</div>

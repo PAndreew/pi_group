@@ -676,6 +676,11 @@
     "applets.copiedFrom": "Copied from “{title}”",
     "applets.changeBy": "{name} proposed a change. The approved version below keeps working until you approve it.",
     "applets.confirmDelete": "Delete record {id} permanently?",
-    "applets.inProject": "Applets · {project}"
+    "applets.inProject": "Applets · {project}",
+    "profile.account": "Account",
+    "profile.preferences": "Preferences",
+    "profile.themeLabel": "Theme",
+    "profile.notificationsLabel": "Notifications",
+    "profile.harnessLogin": "Harness login"
   }
 }

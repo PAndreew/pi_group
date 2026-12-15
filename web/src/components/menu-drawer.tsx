@@ -46,15 +46,15 @@ export const menuCard = "flex min-w-0 items-center gap-3 rounded-2xl border bg-c
 
 /**
  * The app's menu as a full-page drawer: a card per part of the app (lib/surfaces.ts), then the last
- * edited file and the signed-in person, whose card opens the profile menu (`profile` wraps it).
+ * edited file and the signed-in person, whose card opens the profile and settings drawer.
  */
-export function MenuDrawer({ open, onOpenChange, lastEdit, onLastEdit, profile }: {
+export function MenuDrawer({ open, onOpenChange, lastEdit, onLastEdit, onOpenProfile }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   lastEdit?: string | null
   onLastEdit: () => void
-  /** Wraps the person's card in the profile dropdown. */
-  profile: (card: React.ReactElement) => React.ReactNode
+  /** Opens the profile and settings drawer. */
+  onOpenProfile: () => void
 }) {
   const { t } = useLocale()
   const { user } = useAuth()
@@ -99,14 +99,14 @@ export function MenuDrawer({ open, onOpenChange, lastEdit, onLastEdit, profile }
                   {lastEdit?.includes("/") && <span className="truncate text-xs text-muted-foreground">/{lastEdit.split("/").slice(0, -1).join("/")}</span>}
                 </span>
               </button>
-              {user && profile(
-                <button type="button" className={menuCard} aria-label={t("profile.settings")}>
+              {user && (
+                <button type="button" className={menuCard} aria-label={t("profile.settings")} onClick={onOpenProfile}>
                   <AuthorAvatar id={user.id} name={user.username} />
                   <span className="flex min-w-0 flex-col">
                     <span className="truncate font-medium">{user.username}</span>
                     <span className="text-xs text-muted-foreground">{t(user.role === "admin" ? "profile.admin" : "profile.user")} · {t("profile.settings")}</span>
                   </span>
-                </button>,
+                </button>
               )}
             </div>
           </div>
