@@ -172,6 +172,7 @@
     "browser.pageCopied": "Copied from the page",
     "browser.copyTimeout": "The page did not answer in time.",
     "browser.pasteUnavailable": "Pasting is not available here. Use the keyboard's paste instead.",
+    "terminal.paste": "Paste",
     "terminal.pasteClipboard": "Paste from clipboard",
     "terminal.pasteManually": "Paste your text here",
     "terminal.insertPaste": "Insert into terminal",

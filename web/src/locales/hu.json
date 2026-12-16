@@ -172,6 +172,7 @@
     "browser.pageCopied": "Másolva az oldalról",
     "browser.copyTimeout": "Az oldal nem válaszolt időben.",
     "browser.pasteUnavailable": "A beillesztés itt nem érhető el. Használd a billentyűzet beillesztés funkcióját.",
+    "terminal.paste": "Beillesztés",
     "terminal.pasteClipboard": "Beillesztés a vágólapról",
     "terminal.pasteManually": "Illeszd be ide a szöveget",
     "terminal.insertPaste": "Beillesztés a terminálba",

@@ -71,9 +71,11 @@ export default function TerminalDialog({ sessionKey, path, title, open, onOpenCh
     try {
       const text = await navigator.clipboard.readText()
       if (session.current !== active || !active.connected()) return
-      setManualPaste(false)
-      if (text) active.paste(text)
-      active.term.focus()
+      setManualPaste(!text)
+      if (text) {
+        active.paste(text)
+        active.term.focus()
+      }
     } catch {
       if (session.current === active && active.connected()) setManualPaste(true)
     }
@@ -174,11 +176,6 @@ export default function TerminalDialog({ sessionKey, path, title, open, onOpenCh
           <DialogDescription className="flex items-center gap-2 text-xs">
             <span className={cn("inline-block size-1.5 rounded-full", status.state === "open" ? "bg-green-500" : status.state === "connecting" ? "animate-pulse bg-amber-500" : "bg-muted-foreground/40")} />
             <span className="truncate">{status.state === "closed" ? status.reason : status.state === "open" ? title : "Connecting…"}</span>
-            {status.state === "open" && (
-              <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={pasteClipboard}>
-                <ClipboardPaste /> {tr("terminal.pasteClipboard")}
-              </Button>
-            )}
             {status.state === "closed" && (
               <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => setAttempt((a) => a + 1)}>
                 <RotateCw /> {tr("ui.reconnect-6988b1")}
@@ -209,6 +206,16 @@ export default function TerminalDialog({ sessionKey, path, title, open, onOpenCh
         )}
         <div ref={setHost} className="mb-36 min-h-0 flex-1 overflow-hidden rounded-md border bg-white p-1 dark:bg-[#0a0a0a]" />
         <div className="absolute right-3 bottom-3 left-3 grid h-36 min-w-0 auto-rows-fr grid-cols-8 gap-1 rounded-lg bg-neutral-100 p-2 shadow-lg dark:bg-neutral-900 sm:right-4 sm:bottom-4 sm:left-4" role="group" aria-label={tr("ui.terminal-keyboard-c2640a")}>
+          <Button
+            variant="outline"
+            size="sm"
+            className="col-span-3 h-full min-h-0 gap-1 px-1 text-xs"
+            aria-label={tr("terminal.pasteClipboard")}
+            disabled={status.state !== "open"}
+            onClick={pasteClipboard}
+          >
+            <ClipboardPaste /> {tr("terminal.paste")}
+          </Button>
           {KEYS.map((key) => (
             <Button
               key={key.label}
