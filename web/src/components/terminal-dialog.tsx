@@ -2,8 +2,8 @@ import { useLocale } from "@/lib/i18n"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal } from "@xterm/xterm"
 import "@xterm/xterm/css/xterm.css"
-import { RotateCw } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { ClipboardPaste, RotateCw } from "lucide-react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { api } from "@/lib/api"
@@ -63,7 +63,21 @@ export default function TerminalDialog({ sessionKey, path, title, open, onOpenCh
   }, [open])
   const ctrlRef = useRef(false)
   ctrlRef.current = ctrl
-  const session = useRef<{ term: Terminal; send: (data: string) => void }>(undefined)
+  const session = useRef<{ term: Terminal; send: (data: string) => void; paste: (text: string) => void; connected: () => boolean }>(undefined)
+  const [manualPaste, setManualPaste] = useState(false)
+  const pasteClipboard = useCallback(async () => {
+    const active = session.current
+    if (!active?.connected()) return
+    try {
+      const text = await navigator.clipboard.readText()
+      if (session.current !== active || !active.connected()) return
+      setManualPaste(false)
+      if (text) active.paste(text)
+      active.term.focus()
+    } catch {
+      if (session.current === active && active.connected()) setManualPaste(true)
+    }
+  }, [])
 
   const input = (data: string) => {
     const mods = modifiers.current
@@ -103,9 +117,23 @@ export default function TerminalDialog({ sessionKey, path, title, open, onOpenCh
     term.open(host)
     fit.fit()
     setStatus({ state: "connecting" })
+    setManualPaste(false)
     const ws = new WebSocket(api.terminalUrl({ key: sessionKey, path }, term.cols, term.rows))
-    const send = (data: string) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ type: "input", data }))
-    session.current = { term, send }
+    const connected = () => ws.readyState === WebSocket.OPEN
+    const send = (data: string) => connected() && ws.send(JSON.stringify({ type: "input", data }))
+    let pasting = false
+    const paste = (text: string) => {
+      // Preserve xterm's bracketed-paste framing, without applying the on-screen modifiers.
+      pasting = true
+      try { term.paste(text) } finally { pasting = false }
+    }
+    session.current = { term, send, paste, connected }
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.type !== "keydown" || event.key.toLowerCase() !== "v" || event.altKey || event.ctrlKey === event.metaKey) return true
+      event.preventDefault()
+      if (!event.repeat) void pasteClipboard()
+      return false
+    })
     ws.onopen = () => {
       setStatus({ state: "open" })
       term.focus()
@@ -116,7 +144,7 @@ export default function TerminalDialog({ sessionKey, path, title, open, onOpenCh
       setStatus({ state: "closed", reason })
       term.write(`\r\n\x1b[2m[${reason}]\x1b[0m\r\n`)
     }
-    term.onData((data) => inputRef.current(data))
+    term.onData((data) => pasting ? send(data) : inputRef.current(data))
     const observer = new ResizeObserver(() => {
       fit.fit()
       if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }))
@@ -128,7 +156,7 @@ export default function TerminalDialog({ sessionKey, path, title, open, onOpenCh
       term.dispose()
       session.current = undefined
     }
-  }, [open, host, sessionKey, path, attempt])
+  }, [open, host, sessionKey, path, attempt, pasteClipboard])
 
   const press = (key: (typeof KEYS)[number]) => {
     if (key.ctrl) setCtrl((c) => !c)
@@ -146,6 +174,11 @@ export default function TerminalDialog({ sessionKey, path, title, open, onOpenCh
           <DialogDescription className="flex items-center gap-2 text-xs">
             <span className={cn("inline-block size-1.5 rounded-full", status.state === "open" ? "bg-green-500" : status.state === "connecting" ? "animate-pulse bg-amber-500" : "bg-muted-foreground/40")} />
             <span className="truncate">{status.state === "closed" ? status.reason : status.state === "open" ? title : "Connecting…"}</span>
+            {status.state === "open" && (
+              <Button variant="ghost" size="sm" className="h-7 shrink-0 px-2 text-xs" onClick={pasteClipboard}>
+                <ClipboardPaste /> {tr("terminal.pasteClipboard")}
+              </Button>
+            )}
             {status.state === "closed" && (
               <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => setAttempt((a) => a + 1)}>
                 <RotateCw /> {tr("ui.reconnect-6988b1")}
@@ -153,6 +186,27 @@ export default function TerminalDialog({ sessionKey, path, title, open, onOpenCh
             )}
           </DialogDescription>
         </DialogHeader>
+        {manualPaste && status.state === "open" && (
+          <form className="flex shrink-0 flex-wrap items-end gap-2" onSubmit={(event) => {
+            event.preventDefault()
+            const active = session.current
+            if (!active?.connected()) return
+            const text = new FormData(event.currentTarget).get("paste")
+            if (typeof text === "string" && text) active.paste(text)
+            setManualPaste(false)
+            active.term.focus()
+          }}>
+            <label className="grid min-w-32 flex-1 gap-1 text-xs">
+              {tr("terminal.pasteManually")}
+              <textarea name="paste" rows={2} className="w-full resize-none rounded-md border bg-background p-2 text-sm" autoFocus />
+            </label>
+            <Button type="submit" size="sm">{tr("terminal.insertPaste")}</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => {
+              setManualPaste(false)
+              session.current?.term.focus()
+            }}>{tr("common.cancel")}</Button>
+          </form>
+        )}
         <div ref={setHost} className="mb-36 min-h-0 flex-1 overflow-hidden rounded-md border bg-white p-1 dark:bg-[#0a0a0a]" />
         <div className="absolute right-3 bottom-3 left-3 grid h-36 min-w-0 auto-rows-fr grid-cols-8 gap-1 rounded-lg bg-neutral-100 p-2 shadow-lg dark:bg-neutral-900 sm:right-4 sm:bottom-4 sm:left-4" role="group" aria-label={tr("ui.terminal-keyboard-c2640a")}>
           {KEYS.map((key) => (
