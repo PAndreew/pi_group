@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-222 -222 444 444" width="444" height="444">
+  <title>beezy</title>
+  <circle r="220" fill="#000"/>
+  <circle cx="18" r="200" fill="#ffff44"/>
+  <circle cx="43" cy="1" r="176" fill="#000"/>
+  <circle cx="65" r="150" fill="#ffff44"/>
+  <path fill="#000" d="M44,-80H64V-63H92V17H44Z M115,-80H135V-60H162V17H115Z M90,42H115V54A12.5,12.5 0 0 1 90,54Z"/>
+</svg>
