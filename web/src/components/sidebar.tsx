@@ -1,4 +1,5 @@
 import { useLocale } from "@/lib/i18n"
+import { FileDownload } from "@/components/file-download"
 import {
   ChevronRight,
   CornerLeftUp,
@@ -378,9 +379,9 @@ export function Sidebar({
                     {e.type === "file" && <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{formatBytes(e.size)}</span>}
                   </button>
                   {e.type === "file" && (
-                    <a href={api.downloadUrl(e.path)} className="p-2 text-muted-foreground hover:text-foreground sm:opacity-0 sm:group-hover:opacity-100" aria-label={`Download ${e.name}`}>
+                    <FileDownload path={e.path} className="p-2 text-muted-foreground hover:text-foreground focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100" aria-label={`Download ${e.name}`}>
                       <Download className="size-4" />
-                    </a>
+                    </FileDownload>
                   )}
                 </div>
                 {open && <FolderSessions path={e.path} selected={selectedSession} onOpen={onSession} deletion={deletion} refresh={refresh + version} indent />}

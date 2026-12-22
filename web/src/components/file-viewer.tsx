@@ -4,9 +4,10 @@ import { lazy, Suspense, useContext, useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import { CodeBlock, languageFor } from "@/components/code-block"
 import { DiffView } from "@/components/diff-view"
+import { FileDownload } from "@/components/file-download"
 import { Markdown } from "@/components/markdown"
 import { PreviewErrorBoundary } from "@/components/preview-error-boundary"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { api, ApiError, type FileDiff } from "@/lib/api"
 import { markMissing } from "@/lib/missing-files"
 import { NavContext } from "@/lib/nav"
@@ -262,7 +263,7 @@ export function FileViewer({ path, onClose, initialDiff = false }: { path: strin
   else if (kind === "audio") body = <audio src={url} controls className="mx-auto mt-8 w-full max-w-md" />
   else if (kind === "pdf")
     body = (
-      <PreviewErrorBoundary key={path} downloadUrl={api.downloadUrl(path)}>
+      <PreviewErrorBoundary key={path} path={path}>
         <Suspense fallback={<Loader2 className="mx-auto mt-10 animate-spin" />}>
           <PdfViewer url={url} />
         </Suspense>
@@ -274,18 +275,16 @@ export function FileViewer({ path, onClose, initialDiff = false }: { path: strin
       <div className="flex flex-col items-center gap-3 p-10 text-center text-sm text-muted-foreground">
         <FileQuestion className="size-10" />
         {tooBig ? `This file is too large to preview (${formatBytes(tooBig)}).` : "No preview for this file type."}
-        <Button asChild variant="outline">
-          <a href={api.downloadUrl(path)}>
-            <Download /> {tr("ui.download-a479c9")}
-          </a>
-        </Button>
+        <FileDownload path={path} className={buttonVariants({ variant: "outline" })}>
+          <Download /> {tr("ui.download-a479c9")}
+        </FileDownload>
       </div>
     )
   else if (text === undefined) body = <Loader2 className="mx-auto mt-10 animate-spin" />
   else if (editing)
     body = <TextEditor path={path} text={text} mtime={mtime} onSaved={(saved, at) => setLoaded({ text: saved, mtime: at })} onClose={() => setEditing(false)} />
   else if (source || kind === "text") body = <CodeBlock code={text} language={source && kind === "html" ? "xml" : languageFor(path)} className="min-h-full rounded-none bg-transparent" />
-  else if (kind === "markdown") body = <Markdown text={text} className="mx-auto max-w-3xl p-4 sm:p-6" />
+  else if (kind === "markdown") body = <Markdown text={text} filePath={path} className="mx-auto max-w-3xl p-4 sm:p-6" />
   else if (kind === "html")
     // Opaque origin: scripts may run for interactive pages but can never reach the app's cookies or API.
     body = <iframe title={name} srcDoc={text} sandbox="allow-scripts allow-popups allow-forms" className="h-full w-full border-0 bg-white" />
@@ -334,9 +333,9 @@ export function FileViewer({ path, onClose, initialDiff = false }: { path: strin
             <span className="hidden sm:inline">{source ? "Preview" : "Source"}</span>
           </Button>
         )}
-        <Button asChild variant="ghost" size="icon-sm">
-          <a href={api.downloadUrl(path)} aria-label={tr("ui.download-file-774025")} title={tr("ui.download-file-774025")}><Download /></a>
-        </Button>
+        <FileDownload path={path} className={buttonVariants({ variant: "ghost", size: "icon-sm" })} aria-label={tr("ui.download-file-774025")} title={tr("ui.download-file-774025")}>
+          <Download />
+        </FileDownload>
         {onClose && <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label={tr("ui.close-preview-baa550")} title={tr("ui.close-preview-baa550")}><X /></Button>}
       </div>
       <div className={editing ? "min-h-0 flex-1" : "min-h-0 flex-1 overflow-auto"}>{body}</div>

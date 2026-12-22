@@ -1,8 +1,9 @@
 import { Component, type ReactNode } from "react"
+import { FileDownload } from "@/components/file-download"
 
 /** Keep lazy-module and render failures from unmounting the entire app. */
 export class PreviewErrorBoundary extends Component<
-  { children: ReactNode; downloadUrl: string },
+  { children: ReactNode; path: string },
   { error: Error | null }
 > {
   state: { error: Error | null } = { error: null }
@@ -18,7 +19,7 @@ export class PreviewErrorBoundary extends Component<
         <p>PDF preview failed. You can still download the file.</p>
         <pre className="whitespace-pre-wrap break-words rounded bg-muted p-3 text-xs">{this.state.error.name}: {this.state.error.message}</pre>
         <p className="text-muted-foreground">Please share this error when reporting the problem.</p>
-        <a className="underline" href={this.props.downloadUrl}>Download PDF</a>
+        <FileDownload className="underline" path={this.props.path}>Download PDF</FileDownload>
       </div>
     )
   }

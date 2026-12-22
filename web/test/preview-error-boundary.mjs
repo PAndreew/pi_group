@@ -15,14 +15,14 @@ try {
     const BrokenPreview = React.lazy(() => Promise.reject(new Error('PDF module failed to load')))
     DOM.createRoot(root).render(React.createElement('main', null,
       React.createElement('nav', null, 'App navigation'),
-      React.createElement(PreviewErrorBoundary, { downloadUrl: '/download.pdf' },
+      React.createElement(PreviewErrorBoundary, { path: 'download.pdf' },
         React.createElement(React.Suspense, { fallback: 'Loading' }, React.createElement(BrokenPreview))),
     ))
   })
   await page.getByRole('alert').waitFor()
   assert.match(await page.getByRole('alert').innerText(), /PDF module failed to load/)
   assert.equal(await page.getByRole('navigation').innerText(), 'App navigation')
-  assert.equal(await page.getByRole('link', { name: 'Download PDF' }).getAttribute('href'), '/download.pdf')
+  assert.equal(await page.getByRole('link', { name: 'Download PDF' }).getAttribute('download'), 'download.pdf')
   console.log('PASS: failed lazy PDF preview preserves app and displays diagnostic/download')
 } finally {
   await browser.close()

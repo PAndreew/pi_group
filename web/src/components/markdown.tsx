@@ -1,6 +1,7 @@
 import { FileIcon } from "@react-symbols/icons/utils"
-import type { Element, ElementContent } from "hast"
-import { memo, useContext, useEffect, useMemo, useState, type ComponentProps } from "react"
+import GithubSlugger from "github-slugger"
+import type { Element, ElementContent, Root } from "hast"
+import { memo, useContext, useEffect, useMemo, useRef, useState, type ComponentProps } from "react"
 import ReactMarkdown from "react-markdown"
 import rehypeHighlight from "rehype-highlight"
 import rehypeKatex from "rehype-katex"
@@ -39,6 +40,24 @@ function useFsRoot(enabled: boolean) {
 const textOf = (node: ElementContent): string => node.type === "text" ? node.value : "children" in node ? node.children.map(textOf).join("") : ""
 const isImage = (node: ElementContent) => node.type === "element" && node.tagName === "img"
 const blank = (node: ElementContent) => node.type === "text" && !node.value.trim()
+
+/** Keep document anchors local to this preview; Beezy owns the page's URL hash. */
+function rehypeFileHeadings() {
+  return (tree: Root) => {
+    const slugger = new GithubSlugger()
+    function walk(node: Root | Element) {
+      for (const child of node.children) {
+        if (child.type !== "element") continue
+        if (/^h[1-6]$/.test(child.tagName)) {
+          child.properties.dataFileHeading = slugger.slug(textOf(child))
+          child.properties.tabIndex = -1
+        }
+        walk(child)
+      }
+    }
+    walk(tree)
+  }
+}
 
 /** A fenced block's language and source, when `pre` holds one. */
 function fence(node?: Element) {
@@ -114,16 +133,17 @@ function tableColumns(node: unknown): number {
 
 type MarkdownMode = "agent" | "message"
 
-export const Markdown = memo(function Markdown({ text, className, base, mode = "agent", mentions }: { text: string; className?: string; base?: string; mode?: MarkdownMode; mentions?: MentionNames }) {
+export const Markdown = memo(function Markdown({ text, className, filePath, base = filePath?.split("/").slice(0, -1).join("/"), mode = "agent", mentions }: { text: string; className?: string; filePath?: string; base?: string; mode?: MarkdownMode; mentions?: MentionNames }) {
   const nav = useContext(NavContext)
+  const container = useRef<HTMLDivElement>(null)
   const mentionPlugin = useMemo(() => mentions && mode === "message" ? [rehypeMentions(mentions)] : [], [mentions, mode])
   const files = base !== undefined && nav !== null
   const root = useFsRoot(files)
   return (
-    <div className={cn("prose-pi", className)}>
+    <div ref={container} className={cn("prose-pi", className)}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
-        rehypePlugins={[[rehypeKatex, { trust: false, maxExpand: 1000, maxSize: 20 }], [rehypeHighlight, { detect: false, ignoreMissing: true }], ...mentionPlugin]}
+        rehypePlugins={[...(filePath ? [rehypeFileHeadings] : []), [rehypeKatex, { trust: false, maxExpand: 1000, maxSize: 20 }], [rehypeHighlight, { detect: false, ignoreMissing: true }], ...mentionPlugin]}
         components={{
           // A scroll box around the table so wide tables scroll sideways instead of stretching the bubble.
           // At least ~8rem per column, so many columns scroll rather than squeeze into tall, narrow cells.
@@ -156,7 +176,7 @@ export const Markdown = memo(function Markdown({ text, className, base, mode = "
             const images = (parts as Element[]).map((img) => {
               const src = String(img.properties.src ?? "")
               const file = files ? fileLinkPath(src, base, root) : undefined
-              return { src: file ? api.rawUrl(file) : src, thumb: file ? api.rawUrl(file, "s") : undefined, name: String(img.properties.alt || "") || (file ?? src).split("/").pop(), download: file ? api.downloadUrl(file) : undefined }
+              return { src: file ? api.rawUrl(file) : src, thumb: file ? api.rawUrl(file, "s") : undefined, name: String(img.properties.alt || "") || (file ?? src).split("/").pop(), downloadPath: file ?? undefined }
             }).filter((img) => img.src)
             return <ImageGallery images={images} className="my-2" />
           },
@@ -167,8 +187,18 @@ export const Markdown = memo(function Markdown({ text, className, base, mode = "
           },
           a: ({ node: _node, href, children, ...props }) => {
             const file = files ? fileLinkPath(href, base, root) : undefined
-            // "#…" links are routes in this app (a shared message's source); they open in place.
-            if (href?.startsWith("#")) return <a {...props} href={href}>{children}</a>
+            if (href?.startsWith("#")) {
+              // Chat messages can link to Beezy routes; file fragments refer to document headings.
+              if (!filePath) return <a {...props} href={href}>{children}</a>
+              return <a {...props} href={href} onClick={(e) => {
+                e.preventDefault()
+                let fragment = href.slice(1)
+                try { fragment = decodeURIComponent(fragment) } catch { /* keep as written */ }
+                const target = container.current?.querySelector<HTMLElement>(`[data-file-heading="${CSS.escape(fragment)}"]`)
+                target?.focus({ preventScroll: true })
+                target?.scrollIntoView({ block: "start" })
+              }}>{children}</a>
+            }
             if (!file && /^https?:\/\//i.test(href ?? "")) return <WebLink {...props} href={href}>{children}</WebLink>
             if (!file) return <a {...props} href={href} target="_blank" rel="noreferrer noopener">{children}</a>
             return (

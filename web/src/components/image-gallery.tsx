@@ -2,15 +2,16 @@ import { useLocale } from "@/lib/i18n"
 import { ChevronLeft, ChevronRight, Download, Play, X } from "lucide-react"
 import { Dialog as DialogPrimitive } from "radix-ui"
 import { useState } from "react"
+import { FileDownload } from "@/components/file-download"
 import { cn } from "@/lib/utils"
 
 export interface GalleryImage {
   src: string
   /** A smaller preview shown in the message; `src` opens full screen. */
   thumb?: string
-  /** Shown as the caption and used for the download name. */
+  /** Shown as the caption. */
   name?: string
-  download?: string
+  downloadPath?: string
   /** A video: its first frame with a play button, playing in place. */
   video?: boolean
 }
@@ -68,10 +69,10 @@ export function ImageGallery({ images: media, className }: { images: GalleryImag
             <div className="flex shrink-0 items-center gap-2 p-2 pt-[max(0.5rem,env(safe-area-inset-top))] text-white">
               <span className="min-w-0 flex-1 truncate text-sm">{current?.name}</span>
               {images.length > 1 && open !== undefined && <span className="text-xs tabular-nums opacity-70">{open + 1} / {images.length}</span>}
-              {current?.download && (
-                <a href={current.download} className="grid size-10 place-items-center rounded-full hover:bg-white/15" aria-label={tr("ui.download-image-d6f34a")}>
+              {current?.downloadPath && (
+                <FileDownload path={current.downloadPath} className="grid size-10 place-items-center rounded-full hover:bg-white/15" aria-label={tr("ui.download-image-d6f34a")}>
                   <Download className="size-5" />
-                </a>
+                </FileDownload>
               )}
               <DialogPrimitive.Close className="grid size-10 place-items-center rounded-full hover:bg-white/15" aria-label={tr("ui.close-bbfa77")}>
                 <X className="size-5" />
